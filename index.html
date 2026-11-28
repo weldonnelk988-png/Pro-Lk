@@ -547,10 +547,13 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
   // status ('closed' par défaut), minRiskPct, maxRiskPct
   function filterTrades(trades, f) {
     const out = [];
+    f = f || {};
+    // Statut : non défini → clôturés uniquement (comportement historique des stats) ;
+    // '' ou 'all' → tous les trades (y compris en cours) ; 'open' / 'closed' → ce statut.
+    const wantStatus = (f.status === undefined || f.status === null) ? 'closed' : f.status;
     for (const t of trades) {
       const m = computeTradeMetrics(t);
-      if ((f.status || 'closed') === 'closed' && m.status !== 'closed') continue;
-      if ((f.status || '') === 'open' && m.status !== 'open') continue;
+      if (wantStatus && wantStatus !== 'all' && m.status !== wantStatus) continue;
       if (f.journalId && t.journalId !== f.journalId) continue;
       if (f.accountId && t.accountId !== f.accountId) continue;
       if (f.symbol && normSymbol(t.symbol) !== normSymbol(f.symbol)) continue;
@@ -1393,6 +1396,15 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
     const other = mkTrade('J2T', 999, '25', '08'); other.journalId = 'J2';
     eq('filtre journalId J1 exclut J2', CALC.filterTrades(trades.concat([other]), { journalId: 'J1' }).length, 10);
     eq('filtre journalId J2 → 1', CALC.filterTrades(trades.concat([other]), { journalId: 'J2' }).length, 1);
+
+    /* ===== 24. Filtres : statut (trades en cours visibles dans le journal) ===== */
+    const openT = mkTrade('OP1', 500, '25', '08');
+    openT.status = 'open'; openT.closedAt = null;
+    eq('filtre sans statut → clôturés seulement (10)', CALC.filterTrades(trades.concat([openT])).length, 10);
+    eq("filtre statut '' → tous, y compris en cours (11)", CALC.filterTrades(trades.concat([openT]), { status: '' }).length, 11);
+    eq("filtre statut 'all' → tous (11)", CALC.filterTrades(trades.concat([openT]), { status: 'all' }).length, 11);
+    eq("filtre statut 'open' → 1 (le trade en cours)", CALC.filterTrades(trades.concat([openT]), { status: 'open' }).length, 1);
+    eq("filtre statut 'closed' → 10", CALC.filterTrades(trades.concat([openT]), { status: 'closed' }).length, 10);
 
     log('');
     log('====== RÉSULTATS : ' + out.passed + ' réussis, ' + out.failed + ' échoués ======');
@@ -2348,8 +2360,12 @@ const UI = (function () {
         </div>` : ''}
     </div>` : ''}
 
-    ${t.status === 'open' ? `<div class="note-box"><b>Clôturer le trade :</b> saisissez la (dernière) partielle ci-dessus avec tous les lots restants, ou utilisez le bouton ci-dessous pour une clôture simple en un lot.</div>
-      <button class="btn success block" id="t-close" style="margin-bottom:10px">Clôture simple (tout d'un coup)</button>` :
+    ${t.status === 'open' ? `<div class="note-box"><b>Clôturer le trade :</b> soit une (dernière) partielle ci-dessus avec tous les lots restants, soit un P&L final global ci-dessous.</div>
+      <div class="form-row" style="margin-bottom:10px">
+        <div><label class="fl">P&L net final (négatif si perte)</label><input type="number" step="any" class="inp" id="close-pnl" placeholder="ex : 120.50"></div>
+        <div><label class="fl">Heure de clôture</label><input type="datetime-local" class="inp" id="close-date" value="${new Date().toISOString().slice(0, 16)}"></div>
+        <div style="display:flex;align-items:flex-end"><button class="btn success block" id="t-close">Clôturer le trade</button></div>
+      </div>` :
       `<button class="btn block" id="t-reopen" style="margin-bottom:10px">Ré-ouvrir ce trade (correction)</button>`}
 
     <div class="card" style="margin-bottom:10px"><div class="card-h"><div class="card-t">Édition</div><div class="card-hint">${canEditInitial ? 'prix initiaux modifiables' : 'verrouillé : partielles existantes (instantané immuable)'}</div></div>
@@ -2359,6 +2375,11 @@ const UI = (function () {
         <div><label class="fl">TP</label><input type="number" step="any" class="inp" id="e-tp" value="${t.initial.tp ?? ''}"></div>` : ''}
         <div><label class="fl">SL courant</label><input type="number" step="any" class="inp" id="e-csl" value="${t.currentSL ?? ''}"></div>
         <div><label class="fl">TP courant</label><input type="number" step="any" class="inp" id="e-ctp" value="${t.currentTP ?? ''}"></div>
+      </div>
+      <div class="form-row">
+        <div><label class="fl">Commissions</label><input type="number" step="any" class="inp" id="e-comm" value="${t.commissionsMinor ? CALC.toMajor(t.commissionsMinor, c) : ''}" placeholder="0.00"></div>
+        <div><label class="fl">Swap / overnight</label><input type="number" step="any" class="inp" id="e-swap" value="${t.swapMinor ? CALC.toMajor(t.swapMinor, c) : ''}" placeholder="0.00"></div>
+        <div><label class="fl">Autres frais</label><input type="number" step="any" class="inp" id="e-fees" value="${t.feesMinor ? CALC.toMajor(t.feesMinor, c) : ''}" placeholder="0.00"></div>
       </div>
       <div class="form-row">
         <div><label class="fl">MAE (prix)</label><input type="number" step="any" class="inp" id="e-mae" value="${t.mae ?? ''}" placeholder="plus bas/plus haut défavorable"></div>
@@ -2413,10 +2434,11 @@ const UI = (function () {
       UI.toast('Partielle supprimée'); closeRefresh();
     });
     if (q('#t-close')) q('#t-close').onclick = async () => {
-      const pnlStr = prompt('P&L net total de la clôture (négatif si perte) :');
-      if (pnlStr === null) return;
-      const pnl = CALC.toMinor(Number(pnlStr), c);
-      await save({ status: 'closed', closedAt: new Date().toISOString(), partials: [{ id: DB.uuid(), datetime: new Date().toISOString().slice(0, 16), price: t.currentTP || t.currentSL || t.initial.entry, lotsCenti: t.initial.lotsCenti, pnlMinor: pnl }] });
+      const pnlVal = q('#close-pnl').value;
+      if (pnlVal === '' || isNaN(Number(pnlVal))) { UI.toast('Saisissez le P&L net final (négatif si perte).', 'a'); return; }
+      const pnl = CALC.toMinor(Number(pnlVal), c);
+      const when = q('#close-date').value || new Date().toISOString().slice(0, 16);
+      await save({ status: 'closed', closedAt: when, partials: [{ id: DB.uuid(), datetime: when, price: t.currentTP || t.currentSL || t.initial.entry, lotsCenti: t.initial.lotsCenti, pnlMinor: pnl }] });
       UI.toast('Trade clôturé', 'g'); closeRefresh();
     };
     if (q('#t-reopen')) q('#t-reopen').onclick = async () => {
@@ -2435,6 +2457,9 @@ const UI = (function () {
       }
       patch.currentSL = Number(q('#e-csl').value) || null;
       patch.currentTP = Number(q('#e-ctp').value) || null;
+      patch.commissionsMinor = CALC.toMinor(Number(q('#e-comm').value) || 0, c);
+      patch.swapMinor = CALC.toMinor(Number(q('#e-swap').value) || 0, c);
+      patch.feesMinor = CALC.toMinor(Number(q('#e-fees').value) || 0, c);
       patch.mae = q('#e-mae').value === '' ? null : Number(q('#e-mae').value);
       patch.mfe = q('#e-mfe').value === '' ? null : Number(q('#e-mfe').value);
       patch.grade = q('#e-grade').value || null;
@@ -2561,16 +2586,17 @@ const UI = (function () {
       <div class="card"><div class="card-h"><div class="card-t">Derniers trades</div><button class="btn sm" data-nav="journal">Tout le journal</button></div>
         ${UI.table([
           { label: 'Date' }, { label: 'Symbole' }, { label: 'Sens' }, { label: 'RR réel', cls: 'num' }, { label: 'P&L', cls: 'num' }, { label: 'Note', cls: 'num' }
-        ], closed.slice().sort((a, b) => b.closedAt.localeCompare(a.closedAt)).slice(0, 8).map(t => {
+        ], state.trades.slice().sort((a, b) => (b.closedAt || b.openedAt || '').localeCompare(a.closedAt || a.openedAt || '')).slice(0, 8).map(t => {
           const m = CALC.computeTradeMetrics(t);
           const c2 = UI.curOf(t);
+          const isOpen = m.status === 'open';
           return `<tr class="trade-row" data-trade="${t.id}">
-            <td>${UI.dt(t.closedAt)}</td><td><b>${UI.esc(t.symbol)}</b>${t.demo ? ' <span class="demo-tag">DÉMO</span>' : ''}</td>
+            <td>${UI.dt(t.closedAt || t.openedAt)}</td><td><b>${UI.esc(t.symbol)}</b>${isOpen ? ' <span class="chip b">En cours</span>' : ''}${t.demo ? ' <span class="demo-tag">DÉMO</span>' : ''}</td>
             <td><span class="dot" style="background:${t.direction === 'buy' ? 'var(--green)' : 'var(--red)'}"></span> ${t.direction === 'buy' ? 'Achat' : 'Vente'}</td>
-            <td class="num">${m.actualRR !== null ? CALC.round2(m.actualRR) + 'R' : '—'}</td>
-            <td class="num ${UI.cls(m.netPnlMinor)}">${UI.signed(m.netPnlMinor, c2)}</td>
+            <td class="num">${isOpen && !m.hasPartials ? '—' : (m.actualRR !== null ? CALC.round2(m.actualRR) + 'R' : '—')}</td>
+            <td class="num ${UI.cls(m.netPnlMinor)}">${isOpen && !m.hasPartials ? '<span class="mut">—</span>' : UI.signed(m.netPnlMinor, c2)}</td>
             <td class="num">${t.grade ? `<span class="badge ${t.grade}">${t.grade}</span>` : ''}</td></tr>`;
-        }), { empty: 'Aucun trade clôturé pour le moment.' })}
+        }), { empty: 'Aucun trade pour le moment.' })}
       </div>`;
       el.querySelectorAll('[data-trade]').forEach(tr => tr.onclick = () => openTrade(tr.getAttribute('data-trade')));
       el.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => UI.go(b.getAttribute('data-nav')));
@@ -2581,12 +2607,13 @@ const UI = (function () {
   /* ---------- PAGE : Journal ---------- */
   {
     id: 'journal', title: 'Journal de trading', render: async (el, params, state) => {
-      const f = Object.assign({ search: '', account: '', strategy: '', grade: '', setup: '', emotion: '', error: '', partial: '', minR: '' }, params);
+      const f = Object.assign({ search: '', status: '', account: '', strategy: '', grade: '', setup: '', emotion: '', error: '', partial: '', minR: '' }, params);
       el.innerHTML = `
       ${demoBanner(state)}
       <div class="card" style="position:sticky;top:calc(var(--top-h));z-index:30">
         <div class="form-row">
           <div><label class="fl">Recherche symbole</label><input class="inp" id="f-search" placeholder="EURUSD…" value="${UI.esc(f.search)}"></div>
+          <div><label class="fl">Statut</label><select class="inp" id="f-status"><option value="" ${f.status === '' ? 'selected' : ''}>Tous (y compris en cours)</option><option value="closed" ${f.status === 'closed' ? 'selected' : ''}>Clôturés</option><option value="open" ${f.status === 'open' ? 'selected' : ''}>En cours</option></select></div>
           <div><label class="fl">Compte</label><select class="inp" id="f-account"><option value="">Tous</option>${state.accounts.map(a => `<option value="${a.id}" ${f.account === a.id ? 'selected' : ''}>${UI.esc(a.name)}</option>`).join('')}</select></div>
           <div><label class="fl">Stratégie</label><select class="inp" id="f-strategy"><option value="">Toutes</option>${state.strategies.map(s2 => `<option value="${s2.id}" ${f.strategy === s2.id ? 'selected' : ''}>${UI.esc(s2.name)}</option>`).join('')}</select></div>
           <div><label class="fl">Note d'exécution</label><select class="inp" id="f-grade"><option value="">Toutes</option>${CALC.GRADE_LIST.map(g => `<option ${f.grade === g ? 'selected' : ''}>${g}</option>`).join('')}</select></div>
@@ -2607,30 +2634,31 @@ const UI = (function () {
 
       const rows = async () => {
         const list = CALC.filterTrades(state.trades, {
-          status: 'closed',
+          status: f.status,
           accountId: f.account || undefined, strategyId: f.strategy || undefined, grade: f.grade || undefined,
           tag: f.setup || undefined, emotion: f.emotion || undefined, error: f.error || undefined,
           withPartial: f.partial === '' ? undefined : f.partial === '1',
           minR: f.minR ? Number(f.minR) : undefined
         }).filter(t => !f.search || t.symbol.toUpperCase().includes(f.search.toUpperCase()));
-        list.sort((a, b) => (b.closedAt || '').localeCompare(a.closedAt || ''));
+        list.sort((a, b) => (b.closedAt || b.openedAt || '').localeCompare(a.closedAt || a.openedAt || ''));
         el.querySelector('#f-count').textContent = list.length + ' trade(s) affiché(s)';
         const box = el.querySelector('#journal-list');
         box.innerHTML = UI.table([
-          { label: 'Clôture' }, { label: 'Symbole' }, { label: 'Sens' }, { label: 'Compte' }, { label: 'Lots', cls: 'num' },
+          { label: 'Date' }, { label: 'Symbole' }, { label: 'Sens' }, { label: 'Compte' }, { label: 'Lots', cls: 'num' },
           { label: 'RR théo', cls: 'num' }, { label: 'RR réel', cls: 'num' }, { label: 'P&L net', cls: 'num' }, { label: 'Part.', cls: 'num' }, { label: 'Disc.', cls: 'num' }, { label: 'Note', cls: 'num' }
         ], list.slice(0, 200).map(t => {
           const m = CALC.computeTradeMetrics(t);
           const c = UI.curOf(t);
           const disc = CALC.disciplineScore(t);
+          const isOpen = m.status === 'open';
           return `<tr class="trade-row" data-trade="${t.id}">
-            <td>${UI.dt(t.closedAt)}</td><td><b>${UI.esc(t.symbol)}</b>${t.demo ? ' <span class="demo-tag">DÉMO</span>' : ''}</td>
+            <td>${UI.dt(t.closedAt || t.openedAt)}</td><td><b>${UI.esc(t.symbol)}</b>${isOpen ? ' <span class="chip b">En cours</span>' : ''}${t.demo ? ' <span class="demo-tag">DÉMO</span>' : ''}</td>
             <td><span class="dot" style="background:${t.direction === 'buy' ? 'var(--green)' : 'var(--red)'}"></span></td>
             <td class="mut">${UI.esc((UI.acc(t.accountId) || {}).name || '')}</td>
             <td class="num">${(t.initial.lotsCenti / 100).toFixed(2)}</td>
             <td class="num mut">${m.theoreticalRR !== null ? CALC.round2(m.theoreticalRR) + 'R' : '—'}</td>
-            <td class="num ${m.actualRR !== null && m.actualRR >= m.theoreticalRR ? 'pos' : ''}">${m.actualRR !== null ? CALC.round2(m.actualRR) + 'R' : '—'}</td>
-            <td class="num ${UI.cls(m.netPnlMinor)}">${UI.signed(m.netPnlMinor, c)}</td>
+            <td class="num ${!isOpen && m.actualRR !== null && m.actualRR >= m.theoreticalRR ? 'pos' : ''}">${m.actualRR !== null ? CALC.round2(m.actualRR) + 'R' : '—'}</td>
+            <td class="num ${UI.cls(m.netPnlMinor)}">${isOpen && !m.hasPartials ? '<span class="mut">—</span>' : UI.signed(m.netPnlMinor, c)}</td>
             <td class="num">${m.hasPartials ? `<span class="chip b">${m.partialsCount}</span>` : '—'}</td>
             <td class="num ${disc >= 80 ? 'pos' : disc < 50 ? 'neg' : 'warn'}">${disc}</td>
             <td class="num">${t.grade ? `<span class="badge ${t.grade}">${t.grade}</span>` : ''}</td></tr>`;
@@ -2639,7 +2667,7 @@ const UI = (function () {
       };
       el.querySelector('#f-apply').onclick = () => {
         const g = id2 => el.querySelector('#' + id2).value;
-        Object.assign(f, { search: g('f-search'), account: g('f-account'), strategy: g('f-strategy'), grade: g('f-grade'), setup: g('f-setup'), emotion: g('f-emotion'), error: g('f-error'), partial: g('f-partial') });
+        Object.assign(f, { search: g('f-search'), status: g('f-status'), account: g('f-account'), strategy: g('f-strategy'), grade: g('f-grade'), setup: g('f-setup'), emotion: g('f-emotion'), error: g('f-error'), partial: g('f-partial') });
         rows();
       };
       el.querySelector('#f-reset').onclick = () => { UI.go('journal'); };
@@ -2702,10 +2730,19 @@ const UI = (function () {
           <div><label class="fl">Risque (%)</label><input type="number" step="0.1" class="inp" id="t-riskpct" value="${s.riskDefaultPct}"></div>
         </div>
         <div class="form-row">
-          <div><label class="fl">Lots (suggestion automatique)</label><input type="number" step="0.01" class="inp" id="t-lots" placeholder="0.00"></div>
+          <div><label class="fl">Lots — VIDE = automatique</label><input type="number" step="0.01" min="0.01" class="inp" id="t-lots" placeholder="auto"></div>
+          <div><label class="fl">RR théorique — VIDE = calculé auto</label><input type="number" step="0.01" class="inp" id="t-rr" placeholder="ex : 2.5"></div>
           <div><label class="fl">Stratégie</label><select class="inp" id="t-strategy"><option value="">Sans stratégie</option>${state.strategies.map(st => `<option value="${st.id}">${UI.esc(st.name)}</option>`).join('')}</select></div>
           <div><label class="fl">Setup</label><input class="inp" id="t-setup" placeholder="breakout, retracement…"></div>
           <div><label class="fl">Note d'exécution</label><select class="inp" id="t-grade"><option value="">—</option>${CALC.GRADE_LIST.map(g => `<option>${g}</option>`).join('')}</select></div>
+        </div>
+        <div class="form-row">
+          <div><label class="fl">Commissions (<span class="cur-lbl">USD</span>)</label><input type="number" step="any" class="inp" id="t-comm" placeholder="0.00"></div>
+          <div><label class="fl">Swap / overnight (<span class="cur-lbl">USD</span>)</label><input type="number" step="any" class="inp" id="t-swap" placeholder="0.00"></div>
+          <div><label class="fl">Autres frais (<span class="cur-lbl">USD</span>)</label><input type="number" step="any" class="inp" id="t-fees" placeholder="0.00"></div>
+        </div>
+        <div class="form-row">
+          <div><label class="fl">P&L net final (<span class="cur-lbl">USD</span>) — VIDE = trade en cours</label><input type="number" step="any" class="inp" id="t-pnl" placeholder="ex : 150.75 (négatif si perte)"></div>
         </div>
         <div id="t-checklist"></div>
         <div class="form-row">
@@ -2714,8 +2751,8 @@ const UI = (function () {
         </div>
         <div class="form-row"><div><label class="fl">Notes / plan de trade</label><textarea class="inp" id="t-notes" placeholder="Pourquoi ce trade ? Plan de gestion (partielles prévues, BE…)"></textarea></div></div>
 
-        <div id="t-preview" class="note-box" style="border-color:var(--border2)">Renseignez entrée, SL et risque : les lots et le RR théorique se calculent en direct.</div>
-        <button class="btn primary block" id="t-save" style="min-height:46px">Ouvrir le trade dans le journal</button>
+        <div id="t-preview" class="note-box" style="border-color:var(--border2)">Renseignez entrée + SL + risque pour le calcul automatique des lots, ou saisissez les lots manuellement. RR théorique et P&L final sont optionnels.</div>
+        <button class="btn primary block" id="t-save" style="min-height:46px">Ajouter le trade au journal</button>
       </div>`;
 
       const q = s2 => el.querySelector(s2);
@@ -2736,23 +2773,32 @@ const UI = (function () {
         const bal = accBalance(a, state.trades).balance;
         const riskMinor = Math.round(bal * riskPct / 100);
         const slDist = entry && sl ? Math.abs(entry - sl) : 0;
+        const manualLots = Number(q('#t-lots').value);
+        const rrManual = q('#t-rr').value === '' ? null : Number(q('#t-rr').value);
+        const pnlFinal = q('#t-pnl').value === '' ? null : Number(q('#t-pnl').value);
         const box = q('#t-preview');
-        if (!entry || !sl || !riskMinor) {
-          box.innerHTML = 'Renseignez entrée, SL et risque : les lots et le RR théorique se calculent en direct.';
+        // devise du compte affichée dans les libellés de montants
+        el.querySelectorAll('.cur-lbl').forEach(x => x.textContent = cur());
+        if (!manualLots && (!entry || !sl || !riskMinor)) {
+          box.innerHTML = 'Renseignez entrée + SL + risque pour le calcul automatique des lots, <b>ou saisissez les lots manuellement</b>. Le RR théorique et le P&L final sont optionnels.';
           return;
         }
-        const lots = CALC.calcLots({ riskMinor, slDistance: slDist, symbol: q('#t-symbol').value, entryPrice: entry, accountCurrency: cur() });
-        const rr = CALC.theoreticalRR(entry, sl, tp);
-        const manualLots = Number(q('#t-lots').value);
-        const chosen = manualLots ? Math.round(manualLots * 100) : lots.centiLots;
-        const actualRisk = Math.round(chosen * (slDist / CALC.specOf(q('#t-symbol').value).pip) * CALC.pointValueUSD(q('#t-symbol').value, entry) / 100);
+        const auto = (!manualLots && slDist && riskMinor)
+          ? CALC.calcLots({ riskMinor, slDistance: slDist, symbol: q('#t-symbol').value, entryPrice: entry, accountCurrency: cur() })
+          : { centiLots: 0, actualRiskMinor: 0, warnings: [] };
+        const chosen = manualLots ? Math.round(manualLots * 100) : auto.centiLots;
+        const rrAuto = CALC.theoreticalRR(entry, sl, tp);
+        const rrShow = rrManual !== null ? rrManual + 'R <span class="mut">(saisi manuellement)</span>'
+          : (rrAuto !== null ? CALC.round2(rrAuto) + 'R <span class="mut">(calculé)</span>' : '—');
+        const actualRisk = slDist ? Math.round(chosen * (slDist / CALC.specOf(q('#t-symbol').value).pip) * CALC.pointValueUSD(q('#t-symbol').value, entry) / 100) : 0;
         box.innerHTML = `
-          <b>Prévisualisation</b> — risque calculé : ${UI.money(riskMinor, cur())} (${riskPct} % de ${UI.money(bal, cur())})<br>
-          RR théorique : <b>${rr !== null ? CALC.round2(rr) + 'R' : '—'}</b> · Lots suggérés : <b>${(lots.centiLots / 100).toFixed(2)}</b> (risque réel ${UI.money(lots.actualRiskMinor, cur())})
-          ${chosen !== lots.centiLots ? `<br>Lots saisis manuellement : <b>${CALC.toMajor(chosen, 'USC')}</b> → risque réel ≈ <b class="${actualRisk > riskMinor ? 'neg' : 'pos'}">${UI.money(actualRisk, cur())}</b> ${actualRisk > riskMinor ? '⚠️ risque dépasse le plan' : ''}` : ''}
-          ${lots.warnings.length ? '<br><span class="warn">⚠️ ' + lots.warnings.map(UI.esc).join(' · ') + '</span>' : ''}`;
+          <b>Prévisualisation</b> — risque planifié : ${UI.money(riskMinor, cur())} (${riskPct} % de ${UI.money(bal, cur())})<br>
+          RR théorique : <b>${rrShow}</b> · Lots : <b>${(chosen / 100).toFixed(2)}</b>${manualLots ? ' <span class="mut">(saisis manuellement)</span>' : ' <span class="mut">(suggérés — risque réel ' + UI.money(auto.actualRiskMinor, cur()) + ')</span>'}
+          ${slDist && manualLots ? `<br>Risque réel ≈ <b class="${actualRisk > riskMinor ? 'neg' : 'pos'}">${UI.money(actualRisk, cur())}</b> ${actualRisk > riskMinor ? '⚠️ dépasse le plan' : ''}` : ''}
+          ${!manualLots && auto.warnings.length ? '<br><span class="warn">⚠️ ' + auto.warnings.map(UI.esc).join(' · ') + '</span>' : ''}
+          ${pnlFinal !== null ? '<br>P&L final saisi : <b>' + UI.money(CALC.toMinor(pnlFinal, cur()), cur()) + '</b> → le trade sera enregistré comme <b>clôturé</b>.' : '<br>P&L final vide → le trade sera enregistré comme <b>en cours</b> (clôturable depuis sa fiche).'}`;
       }
-      ['#t-entry', '#t-sl', '#t-tp', '#t-riskpct', '#t-symbol', '#t-account', '#t-lots'].forEach(sel => { q(sel).addEventListener('input', preview); q(sel).addEventListener('change', preview); });
+      ['#t-entry', '#t-sl', '#t-tp', '#t-riskpct', '#t-symbol', '#t-account', '#t-lots', '#t-rr', '#t-pnl'].forEach(sel => { q(sel).addEventListener('input', preview); q(sel).addEventListener('change', preview); });
       q('#t-strategy').addEventListener('change', renderChecklist);
       renderChecklist();
       preview();
@@ -2761,25 +2807,35 @@ const UI = (function () {
         const a = accOf();
         const entry = Number(q('#t-entry').value), sl = Number(q('#t-sl').value), tp = Number(q('#t-tp').value);
         const sym = q('#t-symbol').value.trim().toUpperCase();
-        if (!a || !sym || !entry || !sl) { UI.toast('Compte, symbole, entrée et SL sont obligatoires.', 'a'); return; }
+        if (!a || !sym) { UI.toast('Compte et symbole sont obligatoires.', 'a'); return; }
         const riskPct = Number(q('#t-riskpct').value) || 0;
         const bal = accBalance(a, state.trades).balance;
         const riskMinor = Math.round(bal * riskPct / 100);
-        const slDist = Math.abs(entry - sl);
+        const slDist = entry && sl ? Math.abs(entry - sl) : 0;
         const manual = Number(q('#t-lots').value);
-        const lots = manual ? { centiLots: Math.round(manual * 100) } : CALC.calcLots({ riskMinor, slDistance: slDist, symbol: sym, entryPrice: entry, accountCurrency: a.currency });
-        if (!lots.centiLots) { UI.toast('Lots invalides (vérifiez le risque et le SL).', 'a'); return; }
+        const rrManual = q('#t-rr').value === '' ? null : Number(q('#t-rr').value);
+        const pnlFinal = q('#t-pnl').value === '' ? null : Number(q('#t-pnl').value);
+        const commMinor = CALC.toMinor(Number(q('#t-comm').value) || 0, a.currency);
+        const swapMinor = CALC.toMinor(Number(q('#t-swap').value) || 0, a.currency);
+        const feesMinor = CALC.toMinor(Number(q('#t-fees').value) || 0, a.currency);
+        if (!manual && !(entry && sl)) { UI.toast('Sans lots manuels, entrée et SL sont requis (calcul du risque). Saisissez les lots pour un ajout 100 % manuel.', 'a'); return; }
+        const lots = manual ? { centiLots: Math.round(manual * 100) }
+          : (slDist ? CALC.calcLots({ riskMinor, slDistance: slDist, symbol: sym, entryPrice: entry, accountCurrency: a.currency }) : { centiLots: 0 });
+        if (!lots.centiLots) { UI.toast('Lots invalides — vérifiez risque/SL, ou saisissez les lots manuellement.', 'a'); return; }
+        const isClosed = pnlFinal !== null && !isNaN(pnlFinal);
+        const openedAt = q('#t-open').value || new Date().toISOString().slice(0, 16);
         const strat = state.strategies.find(x => x.id === q('#t-strategy').value);
         const clItems = strat && strat.checklist.length ? strat.checklist.map((c, i) => ({ label: c.label, ok: q(`[data-cl="${i}"]`).checked })) : [];
         const checked = clItems.filter(x => x.ok).length;
         const t = {
           id: DB.uuid(), journalId: state.journal.id, accountId: a.id, currency: a.currency,
-          symbol: sym, direction: q('#t-dir').value, status: 'open',
-          openedAt: q('#t-open').value || new Date().toISOString().slice(0, 16),
-          closedAt: null,
-          initial: { entry, sl, tp: tp || null, riskMinor, riskPct, lotsCenti: lots.centiLots, balanceMinorAtOpen: bal, theoreticalRR: CALC.theoreticalRR(entry, sl, tp) },
-          currentSL: sl, currentTP: tp || null,
-          partials: [], commissionsMinor: 0, swapMinor: 0, feesMinor: 0,
+          symbol: sym, direction: q('#t-dir').value, status: isClosed ? 'closed' : 'open',
+          openedAt,
+          closedAt: isClosed ? openedAt : null,
+          initial: { entry: entry || null, sl: sl || null, tp: tp || null, riskMinor, riskPct, lotsCenti: lots.centiLots, balanceMinorAtOpen: bal, theoreticalRR: rrManual !== null ? rrManual : CALC.theoreticalRR(entry, sl, tp) },
+          currentSL: sl || null, currentTP: tp || null,
+          partials: isClosed ? [{ id: DB.uuid(), datetime: openedAt, price: null, lotsCenti: lots.centiLots, pnlMinor: CALC.toMinor(pnlFinal, a.currency) }] : [],
+          commissionsMinor: commMinor, swapMinor: swapMinor, feesMinor: feesMinor,
           tags: { setup: q('#t-setup').value.trim() || null, emotions: Array.from(q('#t-emo').selectedOptions).map(o => o.value), errors: Array.from(q('#t-err').selectedOptions).map(o => o.value) },
           strategyId: q('#t-strategy').value || null, grade: q('#t-grade').value || null,
           flags: { movedStop: false, overRisk: false, revenge: false, noPlan: false },
@@ -2787,7 +2843,9 @@ const UI = (function () {
           notes: q('#t-notes').value, screenshots: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
         };
         await DB.put('trades', t);
-        UI.toast('Trade ouvert — complétez les partielles et la clôture depuis le journal.', 'g');
+        UI.toast(isClosed
+          ? 'Trade ajouté au journal et clôturé (P&L saisi manuellement).'
+          : 'Trade en cours ajouté au journal — visible avec la pastille « En cours », clôturez-le depuis sa fiche.', 'g');
         UI.go('journal');
       };
 
@@ -4355,7 +4413,7 @@ const UI = (function () {
         </div>
 
         <div class="card"><div class="card-h"><div class="card-t">Vérification des calculs financiers</div><div class="card-hint">mêmes tests que la suite Node officielle</div></div>
-          <button class="btn primary" id="st-tests">${UI.icon('check')} Lancer les ${133} tests</button>
+          <button class="btn primary" id="st-tests">${UI.icon('check')} Lancer les tests des calculs financiers</button>
           <div id="test-out" style="margin-top:12px"></div>
         </div>
 
@@ -4372,7 +4430,7 @@ const UI = (function () {
           CARNET PRO v1.0 — journal de trading professionnel 100 % hors ligne.<br>
           Données : stockées uniquement sur cet appareil (IndexedDB) sauf si vous déclenchez une sauvegarde GitHub.<br>
           Confidentialité : aucun serveur, aucun tracker, aucune dépendance externe (les seuls appels réseau optionnels sont votre sauvegarde GitHub, les prix live et le calendrier éco).<br>
-          Précision : tous les montants sont calculés en unités entières (cents / USC) — compatibles comptes cent — et le moteur de calculs est couvert par ${133} tests automatisés (exécutables ci-dessus).</div>
+          Précision : tous les montants sont calculés en unités entières (cents / USC) — compatibles comptes cent — et le moteur de calculs est couvert par une suite automatisée de tests intégrée (exécutable ci-dessus, résultats détaillés affichés).</div>
         </div>`;
 
         // Journaux
