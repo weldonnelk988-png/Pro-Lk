@@ -138,6 +138,19 @@ svg{display:block}
 .chip.g{background:var(--green-soft);color:var(--green)} .chip.r{background:var(--red-soft);color:var(--red)}
 .chip.a{background:var(--amber-soft);color:var(--amber)} .chip.b{background:var(--primary-soft);color:var(--primary)}
 .chip.v{background:rgba(167,139,250,.13);color:var(--violet)}
+/* --- Formulaire « Nouveau trade » en sections --- */
+.sec-h{font-size:.68rem;font-weight:800;letter-spacing:.16em;color:var(--amber);margin:18px 0 10px;padding-top:12px;border-top:1px dashed var(--border2)}
+.card .sec-h:first-of-type{border-top:none;padding-top:0;margin-top:8px}
+.dir-btn{flex:1;min-height:44px;border-radius:10px;border:1px solid var(--border2);background:transparent;color:var(--muted);font-weight:800;cursor:pointer;letter-spacing:.1em;font-size:.8rem;transition:all .15s}
+.dir-btn.on[data-d="buy"]{background:var(--green-soft);border-color:var(--green);color:var(--green)}
+.dir-btn.on[data-d="sell"]{background:var(--red-soft);border-color:var(--red);color:var(--red)}
+.err-chip{cursor:pointer;user-select:none;transition:all .15s}
+.err-chip.on{background:var(--red-soft);border-color:var(--red);color:var(--red);font-weight:700}
+.nt-strip{position:sticky;bottom:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:10px 14px;background:var(--panel);border:1px solid var(--border2);border-radius:12px;z-index:5;box-shadow:0 8px 22px rgba(0,0,0,.35);margin-top:14px}
+.nt-k{display:flex;flex-direction:column;gap:3px;min-width:0}
+.nt-k span{font-size:.58rem;letter-spacing:.13em;color:var(--faint);font-weight:800}
+.nt-k b{font-size:.92rem;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:640px){.nt-strip{grid-template-columns:repeat(2,1fr)}}
 label.fl{display:block;font-size:.74rem;font-weight:650;color:var(--muted);margin:0 0 5px 2px}
 .inp,select.inp,textarea.inp{width:100%;background:var(--panel2);border:1px solid var(--border2);border-radius:10px;padding:10px 12px;font-size:.9rem;color:var(--text);min-height:42px;outline:none;transition:border .15s}
 .inp:focus{border-color:var(--primary)}
@@ -393,6 +406,23 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
     return INSTRUMENTS[n] || { pip: 0.0001, contract: 100000, quote: 'USD', digits: 5 };
   }
 
+  // Spécifications par marché pour les symboles absents de la table
+  // INSTRUMENTS (le sélecteur « Marché » du nouveau formulaire sert de repli).
+  const MARKET_DEFAULTS = {
+    'Forex': { pip: 0.0001, contract: 100000, quote: 'USD', digits: 5 },
+    'Métaux': { pip: 0.01, contract: 100, quote: 'USD', digits: 2 },
+    'Indices': { pip: 1, contract: 1, quote: 'USD', digits: 1 },
+    'Crypto': { pip: 1, contract: 1, quote: 'USD', digits: 2 },
+    'Énergie': { pip: 0.01, contract: 1000, quote: 'USD', digits: 2 },
+    'Actions': { pip: 0.01, contract: 1, quote: 'USD', digits: 2 }
+  };
+  function specOfMarket(symbol, market, overrides) {
+    const n = normSymbol(symbol);
+    if (overrides && overrides[n]) return overrides[n];
+    if (INSTRUMENTS[n]) return INSTRUMENTS[n];
+    return MARKET_DEFAULTS[market] || { pip: 0.0001, contract: 100000, quote: 'USD', digits: 5 };
+  }
+
   // Valeur en USD d'1 point (1 pip) pour 1.0 lot, au prix donné.
   // Pour les paires dont la devise de cotation n'est pas l'USD (ex USDJPY),
   // "price" sert de taux de conversion (prix de la paire elle-même).
@@ -441,6 +471,26 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
     // Risque réel dans la devise du compte (USC : ×100 car 1 $ = 100 USC)
     out.actualRiskMinor = Math.round(out.actualRiskUSD * 100);
     return out;
+  }
+
+  /* ---------- P&L automatique depuis les prix ---------- */
+
+  // P&L automatique du nouveau formulaire : (delta de prix en pips) × valeur
+  // du pip × lots → unités mineures. Même convention que calcLots : le résultat
+  // est en USD ×100, car 1 unité mineure vaut 0,01 $ que le compte soit en USD
+  // (1 minor = 1 cent USD) ou en USC (1 minor = 1 USC = 1 cent). Renvoie null
+  // si les prix sont incomplets (trade 100 % manuel).
+  function computeAutoPnl(params) {
+    const { entry, exit, lotsCenti, direction, symbol, market, accountCurrency, overrides } = params;
+    if (entry === null || entry === undefined || entry === '' || exit === null || exit === undefined || exit === '') return null;
+    const e = Number(entry), x = Number(exit);
+    if (!isFinite(e) || !isFinite(x) || !(Number(lotsCenti) > 0)) return null;
+    const s = specOfMarket(symbol, market, overrides);
+    const dirMult = direction === 'sell' ? -1 : 1;
+    const pips = ((x - e) * dirMult) / s.pip;
+    const pv = pointValueUSD(symbol, e, overrides);
+    const pnlUSD = pips * pv * (Number(lotsCenti) / 100);
+    return Math.round(pnlUSD * 100);
   }
 
   /* ---------- RR théorique / réel / coût d'opportunité ---------- */
@@ -581,7 +631,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
   }
 
   const EMOTION_LIST = ['confiant', 'peur', 'avidité', 'impatient', 'calme', 'stress', 'FOMO', 'revanche'];
-  const ERROR_LIST = ['entrée anticipée', 'SL déplacé', 'oversize', 'pas de plan', 'sortie prématurée', 'revenge', 'suremplissement', 'trade hors setup'];
+  const ERROR_LIST = ['FOMO', 'Surtrading', 'Vengeance', 'Sans plan', 'Stop trop serré', 'TP trop court', 'Taille excessive', 'Contre-tendance', 'Sortie précoce', 'Déplacement de stop'];
   const GRADE_LIST = ['A', 'B', 'C', 'F'];
 
   function sessionOf(t) {
@@ -1066,7 +1116,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
   const CALC = {
     minorPerMajor, toMinor, toMajor, round, round2, sum, avg, clamp,
     mulberry32, uscToUsd, usdToUsc, convertMinor, fmtMoney, fmtSigned,
-    INSTRUMENTS, specOf, normSymbol, pointValueUSD, calcLots,
+    INSTRUMENTS, MARKET_DEFAULTS, specOf, specOfMarket, normSymbol, pointValueUSD, calcLots, computeAutoPnl,
     theoreticalRR, netPnlMinor, computeTradeMetrics, whatIfHoldToTP,
     classify, filterTrades, sessionOf, dayKey,
     EMOTION_LIST, ERROR_LIST, GRADE_LIST,
@@ -1423,6 +1473,21 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
     eq('trade manuel : RR réel correct', mm.actualRR, CALC.round2(-8950 / 10000));
     eq('trade manuel : statut clôturé', mm.status, 'closed');
     // (le facteur prix→mineur interne est validé par l'ouverture de la fiche du trade manuel en E2E)
+
+    /* ===== 26. P&L automatique depuis les prix + marchés (nouveau formulaire) ===== */
+    // EURUSD long 0.25 lot : 55 pips × 10 $/pip/lot × 0.25 = 137.50 $ → 13750
+    eq('P&L auto EURUSD long gagnant → 13750', CALC.computeAutoPnl({ entry: 1.08450, exit: 1.09000, lotsCenti: 25, direction: 'buy', symbol: 'EURUSD', market: 'Forex', accountCurrency: 'USD' }), 13750);
+    eq('P&L auto short perdant → -13750', CALC.computeAutoPnl({ entry: 1.08450, exit: 1.09000, lotsCenti: 25, direction: 'sell', symbol: 'EURUSD', market: 'Forex', accountCurrency: 'USD' }), -13750);
+    // USDJPY : valeur du pip convertie par le prix d'entrée (convention calcLots)
+    eq('P&L auto USDJPY (quote JPY)', CALC.computeAutoPnl({ entry: 150.000, exit: 151.000, lotsCenti: 10, direction: 'buy', symbol: 'USDJPY', market: 'Forex', accountCurrency: 'USD' }),
+      Math.round(100 * ((151 - 150) / 0.01) * (100000 * 0.01 / 150) * 0.1));
+    // XAUUSD : 15 $ de mouvement = 1500 pips de 0.01 × 1 $/pip × 0.5 lot = 750 $
+    eq('P&L auto XAUUSD → 75000', CALC.computeAutoPnl({ entry: 2350, exit: 2365, lotsCenti: 50, direction: 'buy', symbol: 'XAUUSD', market: 'Métaux', accountCurrency: 'USD' }), 75000);
+    eq('P&L auto prix incomplets → null', CALC.computeAutoPnl({ entry: null, exit: 1.1, lotsCenti: 100, direction: 'buy', symbol: 'EURUSD', market: 'Forex', accountCurrency: 'USD' }), null);
+    // compte cent (USC) : même échelle ×100 (1 minor = 0,01 $ dans les deux devises)
+    eq('P&L auto compte USC → 111100', CALC.computeAutoPnl({ entry: 1.08450, exit: 1.09000, lotsCenti: 202, direction: 'buy', symbol: 'EURUSD', market: 'Forex', accountCurrency: 'USC' }), 111100);
+    eq('specOfMarket symbole connu → table', CALC.specOfMarket('NAS100', 'Indices').contract, 1);
+    eq('specOfMarket symbole inconnu → défaut du marché', CALC.specOfMarket('US500', 'Indices').pip, 1);
 
     log('');
     log('====== RÉSULTATS : ' + out.passed + ' réussis, ' + out.failed + ' échoués ======');
@@ -2758,137 +2823,342 @@ const UI = (function () {
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-h"><div class="card-t">Trade détaillé</div><div class="card-hint">l'instantané d'ouverture sera figé (RR théorique immuable)</div></div>
-        <div class="form-row">
-          <div><label class="fl">Compte *</label><select class="inp" id="t-account">${state.accounts.map(a => `<option value="${a.id}">${UI.esc(a.name)} (${a.isCent ? 'CENT · ' : ''}${a.currency})</option>`).join('')}</select></div>
-          <div><label class="fl">Symbole *</label><input class="inp" id="t-symbol" list="symbols" placeholder="EURUSD"><datalist id="symbols">${symbols.map(x => `<option>${x}</option>`).join('')}</datalist></div>
-          <div><label class="fl">Direction *</label><select class="inp" id="t-dir"><option value="buy">Achat (buy)</option><option value="sell">Vente (sell)</option></select></div>
-          <div><label class="fl">Ouverture</label><input type="datetime-local" class="inp" id="t-open" value="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)}"></div>
+      <div class="card" id="nt-card">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <div class="card-t" style="font-size:1.02rem">Nouveau trade</div>
+          <span class="chip a" id="nt-badge">POSITION OUVERTE</span>
+          <span class="grow"></span>
+          <span class="mut" style="font-size:.72rem">RR théorique figé à l'enregistrement</span>
         </div>
-        <div class="form-row">
-          <div><label class="fl">Prix d'entrée *</label><input type="number" step="any" class="inp" id="t-entry"></div>
-          <div><label class="fl">Stop loss (SL) *</label><input type="number" step="any" class="inp" id="t-sl"></div>
-          <div><label class="fl">Take profit (TP)</label><input type="number" step="any" class="inp" id="t-tp"></div>
-          <div><label class="fl">Risque (%)</label><input type="number" step="0.1" class="inp" id="t-riskpct" value="${s.riskDefaultPct}"></div>
-        </div>
-        <div class="form-row">
-          <div><label class="fl">Lots — VIDE = automatique</label><input type="number" step="0.01" min="0.01" class="inp" id="t-lots" placeholder="auto"></div>
-          <div><label class="fl">RR théorique — VIDE = calculé auto</label><input type="number" step="0.01" class="inp" id="t-rr" placeholder="ex : 2.5"></div>
-          <div><label class="fl">Stratégie</label><select class="inp" id="t-strategy"><option value="">Sans stratégie</option>${state.strategies.map(st => `<option value="${st.id}">${UI.esc(st.name)}</option>`).join('')}</select></div>
-          <div><label class="fl">Setup</label><input class="inp" id="t-setup" placeholder="breakout, retracement…"></div>
-          <div><label class="fl">Note d'exécution</label><select class="inp" id="t-grade"><option value="">—</option>${CALC.GRADE_LIST.map(g => `<option>${g}</option>`).join('')}</select></div>
-        </div>
-        <div class="form-row">
-          <div><label class="fl">Commissions (<span class="cur-lbl">USD</span>)</label><input type="number" step="any" class="inp" id="t-comm" placeholder="0.00"></div>
-          <div><label class="fl">Swap / overnight (<span class="cur-lbl">USD</span>)</label><input type="number" step="any" class="inp" id="t-swap" placeholder="0.00"></div>
-          <div><label class="fl">Autres frais (<span class="cur-lbl">USD</span>)</label><input type="number" step="any" class="inp" id="t-fees" placeholder="0.00"></div>
-        </div>
-        <div class="form-row">
-          <div><label class="fl">P&L net final (<span class="cur-lbl">USD</span>) — VIDE = trade en cours</label><input type="number" step="any" class="inp" id="t-pnl" placeholder="ex : 150.75 (négatif si perte)"></div>
-        </div>
-        <div id="t-checklist"></div>
-        <div class="form-row">
-          <div><label class="fl">Émotions (Ctrl+clic pour plusieurs)</label><select class="inp" id="t-emo" multiple size="4">${CALC.EMOTION_LIST.map(e => `<option>${e}</option>`).join('')}</select></div>
-          <div><label class="fl">Erreurs (Ctrl+clic)</label><select class="inp" id="t-err" multiple size="4">${CALC.ERROR_LIST.map(e => `<option>${e}</option>`).join('')}</select></div>
-        </div>
-        <div class="form-row"><div><label class="fl">Notes / plan de trade</label><textarea class="inp" id="t-notes" placeholder="Pourquoi ce trade ? Plan de gestion (partielles prévues, BE…)"></textarea></div></div>
 
-        <div id="t-preview" class="note-box" style="border-color:var(--border2)">Renseignez entrée + SL + risque pour le calcul automatique des lots, ou saisissez les lots manuellement. RR théorique et P&L final sont optionnels.</div>
-        <button class="btn primary block" id="t-save" style="min-height:46px">Ajouter le trade au journal</button>
+        <div class="sec-h">POSITION</div>
+        <div class="form-row">
+          <div><label class="fl">Compte *</label><select class="inp" id="nt-account">${state.accounts.map(a => `<option value="${a.id}">${UI.esc(a.name)} (${a.isCent ? 'CENT · ' : ''}${a.currency})</option>`).join('')}</select></div>
+          <div><label class="fl">Symbole *</label><input class="inp" id="nt-symbol" list="symbols" placeholder="EURUSD"><datalist id="symbols">${symbols.map(x => `<option>${x}</option>`).join('')}</datalist></div>
+          <div><label class="fl">Marché</label><select class="inp" id="nt-market"><option>Forex</option><option>Métaux</option><option>Indices</option><option>Crypto</option><option>Énergie</option><option>Actions</option></select></div>
+        </div>
+        <div class="form-row">
+          <div style="min-width:190px"><label class="fl">Direction *</label>
+            <div style="display:flex;gap:8px">
+              <button type="button" class="dir-btn on" data-d="buy">▲ LONG</button>
+              <button type="button" class="dir-btn" data-d="sell">▼ SHORT</button>
+            </div>
+          </div>
+          <div><label class="fl">Taille *</label>
+            <div style="display:flex;gap:6px"><input type="number" step="0.01" min="0" class="inp" id="nt-size" placeholder="0.25" style="flex:1"><select class="inp" id="nt-unit" style="max-width:112px"><option value="lots">lot(s)</option><option value="units">unités</option></select></div>
+          </div>
+          <div><label class="fl">Stratégie</label><select class="inp" id="nt-strategy"><option value="">Sans stratégie</option>${state.strategies.map(st => `<option value="${st.id}">${UI.esc(st.name)}</option>`).join('')}</select></div>
+        </div>
+        <div class="mut" id="nt-unit-hint" style="font-size:.72rem;margin:-4px 0 8px 2px"></div>
+        <div style="background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px">
+          <div class="fl" style="margin-bottom:6px">CALCULATEUR DE POSITION — TAILLE SELON LE RISQUE</div>
+          <div class="form-row" style="margin-bottom:4px">
+            <div><label class="fl">Risque (% du capital)</label><input type="number" step="0.1" min="0" class="inp" id="nt-riskpct" value="${s.riskDefaultPct}"></div>
+            <div style="display:flex;align-items:flex-end"><button type="button" class="btn primary block" id="nt-calc">CALCULER</button></div>
+          </div>
+          <div class="mut" id="nt-calc-hint" style="font-size:.72rem">Remplit la taille : risque % ÷ (distance entrée→SL × valeur du point). Renseignez d'abord entrée et stop.</div>
+        </div>
+        <div id="nt-checklist"></div>
+
+        <div class="sec-h">ENTRÉE</div>
+        <div class="form-row">
+          <div><label class="fl">Prix d'entrée *</label><input type="number" step="any" class="inp" id="nt-entry"></div>
+          <div><label class="fl">Stop loss</label><input type="number" step="any" class="inp" id="nt-sl"></div>
+          <div><label class="fl">Take profit (objectif)</label><input type="number" step="any" class="inp" id="nt-tp"></div>
+        </div>
+        <div class="form-row">
+          <div><label class="fl">Date & heure *</label><input type="datetime-local" class="inp" id="nt-open" value="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)}"></div>
+        </div>
+
+        <div class="sec-h">SORTIE</div>
+        <div class="form-row">
+          <div><label class="fl">Date & heure de sortie</label><input type="datetime-local" class="inp" id="nt-close"></div>
+          <div><label class="fl">Prix de sortie</label><input type="number" step="any" class="inp" id="nt-exit" placeholder="Laisser vide si en cours"></div>
+        </div>
+        <div class="form-row">
+          <div><label class="fl">Commissions (<span class="cur-lbl">USD</span>)</label><input type="number" step="any" class="inp" id="nt-comm" placeholder="0.00"></div>
+          <div><label class="fl">Swap / overnight (<span class="cur-lbl">USD</span>)</label><input type="number" step="any" class="inp" id="nt-swap" placeholder="0.00"></div>
+          <div><label class="fl">Autres frais (<span class="cur-lbl">USD</span>)</label><input type="number" step="any" class="inp" id="nt-fees" placeholder="0.00"></div>
+        </div>
+        <div class="form-row">
+          <div><label class="fl">État d'esprit</label><select class="inp" id="nt-mood"><option value="">—</option>${CALC.EMOTION_LIST.map(e2 => `<option>${e2}</option>`).join('')}</select></div>
+          <div><label class="fl">Note d'exécution</label><select class="inp" id="nt-grade"><option value="">—</option>${CALC.GRADE_LIST.map(g => `<option>${g}</option>`).join('')}</select></div>
+          <div><label class="fl">Plus haut atteint (MFE)</label><input type="number" step="any" class="inp" id="nt-mfe" placeholder="Ex. 1,09120"></div>
+          <div><label class="fl">Plus bas atteint (MAE)</label><input type="number" step="any" class="inp" id="nt-mae" placeholder="Ex. 1,08280"></div>
+        </div>
+        <div class="form-row">
+          <div><label class="fl">P&L final — saisie manuelle (facultatif, <span class="cur-lbl">USD</span>)</label><input type="number" step="any" class="inp" id="nt-pnl" placeholder="Vide = calcul automatique"></div>
+        </div>
+
+        <div class="sec-h">CLÔTURES PARTIELLES</div>
+        <div id="nt-partials"></div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn" id="nt-padd">+ Clôture partielle</button>
+          <span class="mut" style="font-size:.72rem">% du volume calculé depuis les volumes réellement clôturés</span>
+        </div>
+
+        <div class="sec-h">RISK / REWARD — THÉORIQUE VS RÉALISÉ</div>
+        <div class="form-row">
+          <div><label class="fl">RR visé (facultatif — vide = calculé)</label><input type="number" step="0.01" class="inp" id="nt-rr" placeholder="ex : 2.5"></div>
+        </div>
+        <div id="nt-rrblock" class="note-box" style="border-color:var(--border2)">Renseignez l'entrée et le stop pour activer l'analyse Risk/Reward : risque initial, RR théorique immuable, RR réalisé et coût d'opportunité des prises partielles.</div>
+
+        <div class="sec-h">ANALYSE</div>
+        <div class="fl" style="margin-bottom:6px">ERREURS D'EXÉCUTION — TAGS</div>
+        <div id="nt-errors" style="display:flex;gap:7px;flex-wrap:wrap;margin-bottom:10px">${CALC.ERROR_LIST.map(e3 => `<button type="button" class="chip err-chip" data-err="${UI.esc(e3)}">${UI.esc(e3)}</button>`).join('')}</div>
+        <div class="form-row">
+          <div><label class="fl">Setup</label><input class="inp" id="nt-setup" placeholder="breakout, retracement…"></div>
+        </div>
+        <div class="form-row"><div><label class="fl">Notes — setup, exécution, ressentis</label><textarea class="inp" id="nt-notes" placeholder="Contexte, plan de trade, respect du risque…"></textarea></div></div>
+
+        <div class="nt-strip" id="nt-strip">
+          <div class="nt-k"><span>RISQUE (À STOP)</span><b id="ntk-risk">—</b></div>
+          <div class="nt-k"><span>RISQUE / CAPITAL</span><b id="ntk-riskpct">—</b></div>
+          <div class="nt-k"><span>RATIO R:R VISÉ</span><b id="ntk-rr">—</b></div>
+          <div class="nt-k"><span>P&L SI CLÔTURE</span><b id="ntk-pnl">position ouverte</b></div>
+        </div>
+        <button class="btn primary block" id="nt-save" style="min-height:46px;margin-top:10px">Ajouter le trade au journal</button>
       </div>`;
 
       const q = s2 => el.querySelector(s2);
-      const accOf = () => state.accounts.find(a => a.id === q('#t-account').value);
+      const NOW_LOCAL = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      let dir = 'buy';
+      const errSel = new Set(); // tags d'erreurs cochés (chips)
+      const parts = []; // clôtures partielles créées ici : {datetime, price, lots, pnl} (chaînes)
+      const accOf = () => state.accounts.find(a => a.id === q('#nt-account').value);
       const cur = () => (accOf() || {}).currency || 'USD';
+      const normSym = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+      // spécifications : table intégrée, sinon repli selon le marché choisi
+      function specNow() {
+        const sym = normSym(q('#nt-symbol').value);
+        const market = q('#nt-market').value;
+        const spec = CALC.specOfMarket(sym, market);
+        return { spec, market, overrides: { [sym]: spec } };
+      }
+      // taille convertie en lots selon l'unité choisie (lot(s) / unités)
+      function lotsNow() {
+        const v = Number(q('#nt-size').value) || 0;
+        return q('#nt-unit').value === 'units' ? v / (specNow().spec.contract || 1) : v;
+      }
+      const sizeC = () => Math.round(lotsNow() * 100);
 
       function renderChecklist() {
-        const st = state.strategies.find(x => x.id === q('#t-strategy').value);
-        q('#t-checklist').innerHTML = st && st.checklist.length
+        const st = state.strategies.find(x => x.id === q('#nt-strategy').value);
+        q('#nt-checklist').innerHTML = st && st.checklist.length
           ? `<div class="card-hint" style="margin:4px 0 6px">Checklist « ${UI.esc(st.name)} » — cochez vos critères avant d'ouvrir :</div>`
             + st.checklist.map((c, i) => `<label class="check"><input type="checkbox" data-cl="${i}" checked><span>${UI.esc(c.label)}</span></label>`).join('')
           : '';
       }
-      function preview() {
-        const a = accOf(); if (!a) return;
-        const entry = Number(q('#t-entry').value), sl = Number(q('#t-sl').value), tp = Number(q('#t-tp').value);
-        const riskPct = Number(q('#t-riskpct').value) || 0;
-        const bal = accBalance(a, state.trades).balance;
-        const riskMinor = Math.round(bal * riskPct / 100);
-        const slDist = entry && sl ? Math.abs(entry - sl) : 0;
-        const manualLots = Number(q('#t-lots').value);
-        const rrManual = q('#t-rr').value === '' ? null : Number(q('#t-rr').value);
-        const pnlFinal = q('#t-pnl').value === '' ? null : Number(q('#t-pnl').value);
-        const box = q('#t-preview');
-        // devise du compte affichée dans les libellés de montants
-        el.querySelectorAll('.cur-lbl').forEach(x => x.textContent = cur());
-        if (!manualLots && (!entry || !sl || !riskMinor)) {
-          box.innerHTML = 'Renseignez entrée + SL + risque pour le calcul automatique des lots, <b>ou saisissez les lots manuellement</b>. Le RR théorique et le P&L final sont optionnels.';
+      // P&L d'une partielle : saisi manuellement, sinon calculé depuis les prix
+      function partialPnl(p) {
+        if (p.pnl !== '') return CALC.toMinor(Number(p.pnl), cur());
+        const e = Number(q('#nt-entry').value), x = Number(p.price), lc = Math.round(Number(p.lots) * 100);
+        if (!(e > 0) || !(x > 0) || !(lc > 0)) return null;
+        const { overrides, market } = specNow();
+        return CALC.computeAutoPnl({ entry: e, exit: x, lotsCenti: lc, direction: dir, symbol: normSym(q('#nt-symbol').value), market, accountCurrency: cur(), overrides });
+      }
+      // jambes de P&L : partielles + reliquat fermé par la section Sortie
+      function legs() {
+        const out = parts.map(p => ({ datetime: p.datetime, price: p.price === '' ? null : Number(p.price), lotsCenti: Math.round(Number(p.lots) * 100), pnlMinor: partialPnl(p) }));
+        const e = Number(q('#nt-entry').value), x = Number(q('#nt-exit').value);
+        const restC = sizeC() - out.reduce((su, l) => su + l.lotsCenti, 0);
+        if (restC > 0 && e > 0 && x > 0) {
+          const { overrides, market } = specNow();
+          out.push({ datetime: q('#nt-close').value, price: x, lotsCenti: restC, pnlMinor: CALC.computeAutoPnl({ entry: e, exit: x, lotsCenti: restC, direction: dir, symbol: normSym(q('#nt-symbol').value), market, accountCurrency: cur(), overrides }) });
+        }
+        return out;
+      }
+
+      function renderParts() {
+        const box = q('#nt-partials');
+        const size = sizeC();
+        if (!parts.length) {
+          box.innerHTML = '<div class="mut" style="font-size:.85rem;margin-bottom:8px">Aucune clôture partielle — position gérée en une seule sortie (section Sortie ci-dessus).</div>';
           return;
         }
-        const auto = (!manualLots && slDist && riskMinor)
-          ? CALC.calcLots({ riskMinor, slDistance: slDist, symbol: q('#t-symbol').value, entryPrice: entry, accountCurrency: cur() })
-          : { centiLots: 0, actualRiskMinor: 0, warnings: [] };
-        const chosen = manualLots ? Math.round(manualLots * 100) : auto.centiLots;
-        const rrAuto = CALC.theoreticalRR(entry, sl, tp);
-        const rrShow = rrManual !== null ? rrManual + 'R <span class="mut">(saisi manuellement)</span>'
-          : (rrAuto !== null ? CALC.round2(rrAuto) + 'R <span class="mut">(calculé)</span>' : '—');
-        const actualRisk = slDist ? Math.round(chosen * (slDist / CALC.specOf(q('#t-symbol').value).pip) * CALC.pointValueUSD(q('#t-symbol').value, entry) / 100) : 0;
-        box.innerHTML = `
-          <b>Prévisualisation</b> — risque planifié : ${UI.money(riskMinor, cur())} (${riskPct} % de ${UI.money(bal, cur())})<br>
-          RR théorique : <b>${rrShow}</b> · Lots : <b>${(chosen / 100).toFixed(2)}</b>${manualLots ? ' <span class="mut">(saisis manuellement)</span>' : ' <span class="mut">(suggérés — risque réel ' + UI.money(auto.actualRiskMinor, cur()) + ')</span>'}
-          ${slDist && manualLots ? `<br>Risque réel ≈ <b class="${actualRisk > riskMinor ? 'neg' : 'pos'}">${UI.money(actualRisk, cur())}</b> ${actualRisk > riskMinor ? '⚠️ dépasse le plan' : ''}` : ''}
-          ${!manualLots && auto.warnings.length ? '<br><span class="warn">⚠️ ' + auto.warnings.map(UI.esc).join(' · ') + '</span>' : ''}
-          ${pnlFinal !== null ? '<br>P&L final saisi : <b>' + UI.money(CALC.toMinor(pnlFinal, cur()), cur()) + '</b> → le trade sera enregistré comme <b>clôturé</b>.' : '<br>P&L final vide → le trade sera enregistré comme <b>en cours</b> (clôturable depuis sa fiche).'}`;
+        const totalClosed = parts.reduce((su, p) => su + Math.round((Number(p.lots) || 0) * 100), 0);
+        box.innerHTML = parts.map((p, i) => `
+          <div class="form-row" data-part="${i}" style="align-items:end">
+            <div><label class="fl">Date & heure</label><input type="datetime-local" class="inp" data-pf="datetime" value="${UI.esc(p.datetime)}"></div>
+            <div><label class="fl">Prix de sortie</label><input type="number" step="any" class="inp" data-pf="price" value="${UI.esc(p.price)}"></div>
+            <div><label class="fl">Volume (lot)</label><input type="number" step="0.01" min="0.01" class="inp" data-pf="lots" value="${UI.esc(p.lots)}"></div>
+            <div><label class="fl">P&L (<span class="cur-lbl">${UI.esc(cur())}</span>, vide = auto)</label><input type="number" step="any" class="inp" data-pf="pnl" value="${UI.esc(p.pnl)}" placeholder="auto"></div>
+            <div class="mut" data-pct style="font-size:.7rem;padding-bottom:10px;min-width:80px">${size > 0 ? ((Math.round((Number(p.lots) || 0) * 100) / size * 100).toFixed(0) + ' % du volume') : ''}</div>
+            <div style="display:flex;align-items:flex-end"><button type="button" class="btn sm danger" data-pdel="${i}" title="Retirer">${UI.icon('trash')}</button></div>
+          </div>`).join('')
+          + `<div class="mut" data-psum style="font-size:.72rem;margin:2px 0 8px 2px">${size > 0 ? (totalClosed / size * 100).toFixed(0) + ' % du volume clôturé — reste ' + (Math.max(0, size - totalClosed) / 100).toFixed(2) + ' lot' : 'Renseignez la taille pour le % du volume.'}</div>`;
+        // % du volume recalculé en direct (sans re-render : on garde le focus)
+        const refreshMeta = () => {
+          const sz = sizeC();
+          const tc = parts.reduce((su, p) => su + Math.round((Number(p.lots) || 0) * 100), 0);
+          box.querySelectorAll('[data-part]').forEach((rowEl, i) => {
+            const pc = rowEl.querySelector('[data-pct]');
+            if (pc) pc.textContent = sz > 0 ? ((Math.round((Number(parts[i].lots) || 0) * 100) / sz * 100).toFixed(0) + ' % du volume') : '';
+          });
+          const ps = box.querySelector('[data-psum]');
+          if (ps) ps.textContent = sz > 0 ? (tc / sz * 100).toFixed(0) + ' % du volume clôturé — reste ' + (Math.max(0, sz - tc) / 100).toFixed(2) + ' lot' : 'Renseignez la taille pour le % du volume.';
+        };
+        box.querySelectorAll('[data-pf]').forEach(inp => inp.onchange = () => { const i = Number(inp.closest('[data-part]').getAttribute('data-part')); parts[i][inp.getAttribute('data-pf')] = inp.value; refreshMeta(); preview(); });
+        box.querySelectorAll('[data-pdel]').forEach(b => b.onclick = () => { parts.splice(Number(b.getAttribute('data-pdel')), 1); renderParts(); preview(); });
       }
-      ['#t-entry', '#t-sl', '#t-tp', '#t-riskpct', '#t-symbol', '#t-account', '#t-lots', '#t-rr', '#t-pnl'].forEach(sel => { q(sel).addEventListener('input', preview); q(sel).addEventListener('change', preview); });
-      q('#t-strategy').addEventListener('change', renderChecklist);
+
+      function preview() {
+        el.querySelectorAll('.cur-lbl').forEach(x => x.textContent = cur());
+        const size = sizeC();
+        const rawSize = Number(q('#nt-size').value) || 0;
+        // conversion d'unités affichée en direct
+        const sp0 = specNow().spec;
+        q('#nt-unit-hint').textContent = rawSize > 0 && q('#nt-unit').value === 'units'
+          ? `${rawSize} unités = ${lotsNow().toFixed(2)} lot(s) (taille de contrat : ${sp0.contract})`
+          : (rawSize > 0 && sp0.contract > 1 ? `${lotsNow().toFixed(2)} lot(s) = ${Math.round(lotsNow() * sp0.contract)} unités` : '');
+        // badge POSITION OUVERTE / CLÔTURÉ
+        const closed = q('#nt-close').value !== '' || q('#nt-pnl').value !== '' || (parts.length > 0 && size > 0 && parts.reduce((su, p) => su + Math.round((Number(p.lots) || 0) * 100), 0) >= size);
+        const badge = q('#nt-badge');
+        badge.textContent = closed ? 'CLÔTURÉ' : 'POSITION OUVERTE';
+        badge.className = 'chip ' + (closed ? 'g' : 'a');
+        // bandeau KPI
+        const e = Number(q('#nt-entry').value), sl = Number(q('#nt-sl').value), tp = Number(q('#nt-tp').value);
+        const rrM = q('#nt-rr').value === '' ? null : Number(q('#nt-rr').value);
+        const a = accOf();
+        const bal = a ? accBalance(a, state.trades).balance : 0;
+        const { spec, overrides } = specNow();
+        let riskMinor = null;
+        if (e > 0 && sl > 0 && size > 0) {
+          const dist = Math.abs(e - sl);
+          if (dist > 0) riskMinor = Math.round((dist / spec.pip) * CALC.pointValueUSD(q('#nt-symbol').value, e, overrides) * (size / 100) * 100);
+        }
+        q('#ntk-risk').textContent = riskMinor !== null ? UI.money(riskMinor, cur()) : '—';
+        q('#ntk-riskpct').textContent = riskMinor !== null && bal > 0 ? CALC.round2(riskMinor / bal * 100) + ' %' : '—';
+        const rrShow = rrM !== null ? rrM : CALC.theoreticalRR(e, sl, tp);
+        q('#ntk-rr').textContent = rrShow !== null ? CALC.round2(rrShow) + 'R' : '—';
+        const lg = legs();
+        const pnlManual = q('#nt-pnl').value === '' ? null : CALC.toMinor(Number(q('#nt-pnl').value), cur());
+        const sumLegs = lg.length && lg.every(l => l.pnlMinor !== null) ? lg.reduce((su, l) => su + l.pnlMinor, 0) : null;
+        const pnlEl = q('#ntk-pnl');
+        const finalPnl = pnlManual !== null ? pnlManual : sumLegs;
+        if (finalPnl !== null) {
+          pnlEl.textContent = UI.signed(finalPnl, cur());
+          pnlEl.className = finalPnl >= 0 ? 'pos' : 'neg';
+        } else { pnlEl.textContent = 'position ouverte'; pnlEl.className = ''; }
+        // bloc Risk/Reward théorique vs réalisé
+        const rrBlock = q('#nt-rrblock');
+        if (riskMinor !== null && size > 0) {
+          const planned = Math.round(bal * (Number(q('#nt-riskpct').value) || 0) / 100);
+          const realizedR = finalPnl !== null && riskMinor > 0 ? CALC.round2(finalPnl / riskMinor) : null;
+          const oppo = realizedR !== null && rrShow !== null ? CALC.round2(rrShow - realizedR) : null;
+          rrBlock.innerHTML = `<div class="tbl-wrap"><table class="tbl" style="min-width:420px">
+            <tr><td class="mut">Risque initial (à stop)</td><td><b>${UI.money(riskMinor, cur())}</b>${bal > 0 ? ' · ' + CALC.round2(riskMinor / bal * 100) + ' % du capital' : ''}${planned > 0 && riskMinor > planned ? ' <span class="warn">⚠️ dépasse le risque planifié (' + UI.money(planned, cur()) + ')</span>' : ''}</td></tr>
+            <tr><td class="mut">RR théorique (immuable)</td><td><b>${rrShow !== null ? CALC.round2(rrShow) + 'R' : '—'}</b>${rrM !== null ? ' <span class="mut">(visé saisi)</span>' : ' <span class="mut">(calculé entrée/SL/TP)</span>'}</td></tr>
+            <tr><td class="mut">RR réalisé</td><td>${realizedR !== null ? '<b class="' + (realizedR >= 0 ? 'pos' : 'neg') + '">' + CALC.round2(realizedR) + 'R</b>' : '— <span class="mut">(se verrouille à la clôture)</span>'}</td></tr>
+            <tr><td class="mut">Coût d'opportunité</td><td>${oppo !== null ? (oppo > 0 ? '<span class="neg">−' + oppo + 'R vs plan</span>' : (oppo < 0 ? '<span class="pos">' + CALC.round2(-oppo) + 'R mieux que plan</span>' : '<span class="pos">conforme au plan</span>')) : '—'}</td></tr>
+          </table></div>`;
+        } else {
+          rrBlock.innerHTML = 'Renseignez l\'entrée et le stop pour activer l\'analyse Risk/Reward : risque initial, RR théorique immuable, RR réalisé et coût d\'opportunité des prises partielles.';
+        }
+      }
+
+      ['#nt-symbol', '#nt-market', '#nt-size', '#nt-unit', '#nt-entry', '#nt-sl', '#nt-tp', '#nt-open', '#nt-close', '#nt-exit', '#nt-comm', '#nt-swap', '#nt-fees', '#nt-mood', '#nt-mfe', '#nt-mae', '#nt-pnl', '#nt-rr', '#nt-riskpct', '#nt-setup', '#nt-account'].forEach(sel => {
+        q(sel).addEventListener('input', preview);
+        q(sel).addEventListener('change', preview);
+      });
+      ['#nt-account', '#nt-size', '#nt-unit', '#nt-symbol', '#nt-market'].forEach(sel => q(sel).addEventListener('change', renderParts));
+      q('#nt-strategy').addEventListener('change', renderChecklist);
+      el.querySelectorAll('.dir-btn').forEach(b => b.onclick = () => {
+        dir = b.getAttribute('data-d');
+        el.querySelectorAll('.dir-btn').forEach(x => x.classList.toggle('on', x === b));
+        preview();
+      });
+      el.querySelectorAll('.err-chip').forEach(c => c.onclick = () => {
+        const v = c.getAttribute('data-err');
+        if (errSel.has(v)) { errSel.delete(v); c.classList.remove('on'); } else { errSel.add(v); c.classList.add('on'); }
+      });
+      q('#nt-padd').onclick = () => { parts.push({ datetime: NOW_LOCAL(), price: '', lots: '', pnl: '' }); renderParts(); preview(); };
+      q('#nt-calc').onclick = () => {
+        const e = Number(q('#nt-entry').value), sl = Number(q('#nt-sl').value);
+        const bal = accBalance(accOf(), state.trades).balance;
+        const riskMinor = Math.round(bal * (Number(q('#nt-riskpct').value) || 0) / 100);
+        const dist = e > 0 && sl > 0 ? Math.abs(e - sl) : 0;
+        if (!dist || !(riskMinor > 0)) { UI.toast('Renseignez d\'abord le prix d\'entrée, le stop et le risque %.', 'a'); return; }
+        const { overrides } = specNow();
+        const auto = CALC.calcLots({ riskMinor, slDistance: dist, symbol: normSym(q('#nt-symbol').value), entryPrice: e, accountCurrency: cur(), overrides });
+        if (!auto.centiLots) { UI.toast(auto.warnings[0] || 'Calcul impossible — vérifiez les valeurs.', 'a'); return; }
+        q('#nt-unit').value = 'lots';
+        q('#nt-size').value = (auto.centiLots / 100).toFixed(2);
+        q('#nt-calc-hint').innerHTML = `Taille suggérée : <b>${(auto.centiLots / 100).toFixed(2)} lot(s)</b> — risque réel ≈ <b>${UI.money(auto.actualRiskMinor, cur())}</b>${auto.warnings.length ? ' · ⚠️ ' + auto.warnings.map(UI.esc).join(' · ') : ''}`;
+        renderParts(); preview();
+      };
       renderChecklist();
+      renderParts();
       preview();
 
-      q('#t-save').onclick = async () => {
+      q('#nt-save').onclick = async () => {
         const a = accOf();
-        const entry = Number(q('#t-entry').value), sl = Number(q('#t-sl').value), tp = Number(q('#t-tp').value);
-        const sym = q('#t-symbol').value.trim().toUpperCase();
+        const sym = normSym(q('#nt-symbol').value);
+        const e = Number(q('#nt-entry').value) || null, sl = Number(q('#nt-sl').value) || null, tp = Number(q('#nt-tp').value) || null;
+        const size = sizeC();
+        const market = q('#nt-market').value;
         if (!a || !sym) { UI.toast('Compte et symbole sont obligatoires.', 'a'); return; }
-        const riskPct = Number(q('#t-riskpct').value) || 0;
+        if (!(size > 0)) { UI.toast('Taille requise — utilisez le calculateur selon le risque ou saisissez la taille.', 'a'); return; }
+        if (!(e > 0)) { UI.toast('Le prix d\'entrée est obligatoire.', 'a'); return; }
+        if (!q('#nt-open').value) { UI.toast('La date & heure d\'ouverture sont obligatoires.', 'a'); return; }
+        const openedAt = q('#nt-open').value;
+        const pnlManual = q('#nt-pnl').value === '' ? null : CALC.toMinor(Number(q('#nt-pnl').value), a.currency);
+        const exitPrice = q('#nt-exit').value === '' ? null : Number(q('#nt-exit').value);
+        const closedAtIn = q('#nt-close').value;
+        // partielles créées dans le formulaire
+        const legsOut = [];
+        let sumC = 0, sumPnl = 0;
+        for (const p of parts) {
+          const lc = Math.round(Number(p.lots) * 100);
+          if (!(lc > 0) || lc + sumC > size) { UI.toast('Volume d\'une partielle invalide (≤ taille restante).', 'a'); return; }
+          const pnlM = partialPnl(p);
+          if (pnlM === null) { UI.toast('Partielle : P&L non calculable — renseignez prix et/ou P&L.', 'a'); return; }
+          legsOut.push({ id: DB.uuid(), datetime: p.datetime || openedAt, price: p.price === '' ? null : Number(p.price), lotsCenti: lc, pnlMinor: pnlM });
+          sumC += lc; sumPnl += pnlM;
+        }
+        const restC = size - sumC;
+        const isClosed = closedAtIn !== '' || pnlManual !== null || (legsOut.length > 0 && restC <= 0);
+        const closedAt = isClosed ? (closedAtIn || (legsOut.length ? legsOut[legsOut.length - 1].datetime : openedAt)) : null;
+        // reliquat fermé par la section Sortie (P&L manuel prioritaire, sinon calcul auto)
+        if (isClosed && restC > 0) {
+          const auto = exitPrice !== null && e ? CALC.computeAutoPnl({ entry: e, exit: exitPrice, lotsCenti: restC, direction: dir, symbol: sym, market, accountCurrency: a.currency, overrides: specNow().overrides }) : null;
+          const restPnl = pnlManual !== null ? pnlManual - sumPnl : auto;
+          if (restPnl === null) { UI.toast('Pour clôturer : saisissez le prix de sortie (P&L calculé) ou le P&L final.', 'a'); return; }
+          legsOut.push({ id: DB.uuid(), datetime: closedAt, price: exitPrice, lotsCenti: restC, pnlMinor: restPnl });
+          sumPnl += restPnl;
+        }
+        if (isClosed && !legsOut.length) { UI.toast('Trade clôturé sans P&L — prix de sortie ou P&L final requis.', 'a'); return; }
+        const rrM = q('#nt-rr').value === '' ? null : Number(q('#nt-rr').value);
         const bal = accBalance(a, state.trades).balance;
-        const riskMinor = Math.round(bal * riskPct / 100);
-        const slDist = entry && sl ? Math.abs(entry - sl) : 0;
-        const manual = Number(q('#t-lots').value);
-        const rrManual = q('#t-rr').value === '' ? null : Number(q('#t-rr').value);
-        const pnlFinal = q('#t-pnl').value === '' ? null : Number(q('#t-pnl').value);
-        const commMinor = CALC.toMinor(Number(q('#t-comm').value) || 0, a.currency);
-        const swapMinor = CALC.toMinor(Number(q('#t-swap').value) || 0, a.currency);
-        const feesMinor = CALC.toMinor(Number(q('#t-fees').value) || 0, a.currency);
-        if (!manual && !(entry && sl)) { UI.toast('Sans lots manuels, entrée et SL sont requis (calcul du risque). Saisissez les lots pour un ajout 100 % manuel.', 'a'); return; }
-        const lots = manual ? { centiLots: Math.round(manual * 100) }
-          : (slDist ? CALC.calcLots({ riskMinor, slDistance: slDist, symbol: sym, entryPrice: entry, accountCurrency: a.currency }) : { centiLots: 0 });
-        if (!lots.centiLots) { UI.toast('Lots invalides — vérifiez risque/SL, ou saisissez les lots manuellement.', 'a'); return; }
-        const isClosed = pnlFinal !== null && !isNaN(pnlFinal);
-        const openedAt = q('#t-open').value || new Date().toISOString().slice(0, 16);
-        const strat = state.strategies.find(x => x.id === q('#t-strategy').value);
+        const riskPct = Number(q('#nt-riskpct').value) || 0;
+        const strat = state.strategies.find(x => x.id === q('#nt-strategy').value);
         const clItems = strat && strat.checklist.length ? strat.checklist.map((c, i) => ({ label: c.label, ok: q(`[data-cl="${i}"]`).checked })) : [];
         const checked = clItems.filter(x => x.ok).length;
         const t = {
           id: DB.uuid(), journalId: state.journal.id, accountId: a.id, currency: a.currency,
-          symbol: sym, direction: q('#t-dir').value, status: isClosed ? 'closed' : 'open',
-          openedAt,
-          closedAt: isClosed ? openedAt : null,
-          initial: { entry: entry || null, sl: sl || null, tp: tp || null, riskMinor, riskPct, lotsCenti: lots.centiLots, balanceMinorAtOpen: bal, theoreticalRR: rrManual !== null ? rrManual : CALC.theoreticalRR(entry, sl, tp) },
-          currentSL: sl || null, currentTP: tp || null,
-          partials: isClosed ? [{ id: DB.uuid(), datetime: openedAt, price: null, lotsCenti: lots.centiLots, pnlMinor: CALC.toMinor(pnlFinal, a.currency) }] : [],
-          commissionsMinor: commMinor, swapMinor: swapMinor, feesMinor: feesMinor,
-          tags: { setup: q('#t-setup').value.trim() || null, emotions: Array.from(q('#t-emo').selectedOptions).map(o => o.value), errors: Array.from(q('#t-err').selectedOptions).map(o => o.value) },
-          strategyId: q('#t-strategy').value || null, grade: q('#t-grade').value || null,
+          symbol: sym, market, direction: dir, status: isClosed ? 'closed' : 'open',
+          openedAt, closedAt,
+          initial: { entry: e, sl, tp, riskMinor: Math.round(bal * riskPct / 100), riskPct, lotsCenti: size, balanceMinorAtOpen: bal, theoreticalRR: rrM !== null ? rrM : CALC.theoreticalRR(e, sl, tp) },
+          currentSL: sl, currentTP: tp,
+          partials: legsOut,
+          commissionsMinor: CALC.toMinor(Number(q('#nt-comm').value) || 0, a.currency),
+          swapMinor: CALC.toMinor(Number(q('#nt-swap').value) || 0, a.currency),
+          feesMinor: CALC.toMinor(Number(q('#nt-fees').value) || 0, a.currency),
+          tags: { setup: q('#nt-setup').value.trim() || null, emotions: q('#nt-mood').value ? [q('#nt-mood').value] : [], errors: Array.from(errSel) },
+          strategyId: q('#nt-strategy').value || null, grade: q('#nt-grade').value || null,
           flags: { movedStop: false, overRisk: false, revenge: false, noPlan: false },
           checklist: clItems.length ? { items: clItems, total: clItems.length, checked } : null,
-          notes: q('#t-notes').value, screenshots: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+          notes: q('#nt-notes').value,
+          mae: q('#nt-mae').value === '' ? null : Number(q('#nt-mae').value),
+          mfe: q('#nt-mfe').value === '' ? null : Number(q('#nt-mfe').value),
+          screenshots: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
         };
         await DB.put('trades', t);
+        const autoMsg = isClosed && pnlManual === null && legsOut.length ? ' P&L calculé automatiquement : ' + UI.signed(sumPnl, a.currency) + '.' : '';
         UI.toast(isClosed
-          ? 'Trade ajouté au journal et clôturé (P&L saisi manuellement).'
-          : 'Trade en cours ajouté au journal — visible avec la pastille « En cours », clôturez-le depuis sa fiche.', 'g');
+          ? 'Trade ajouté au journal et clôturé.' + autoMsg
+          : 'Trade en cours ajouté au journal — visible avec la pastille « En cours », clôturez-le depuis sa fiche ou le bouton du journal.', 'g');
         UI.go('journal');
       };
 
