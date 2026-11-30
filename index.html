@@ -379,6 +379,10 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
 
   // Spécifications par défaut (personnalisables via overrides dans l'app)
   // pip = plus petit incrément pris en compte, contract = taille d'1 lot
+  // convPair = paire USD fournissant le taux de conversion de la devise de
+  // cotation vers l'USD (pour les paires croisées : AUDJPY, EURGBP, GER40…).
+  // Quand le symbole EST lui-même la paire de conversion (USDJPY, EURUSD…),
+  // son propre prix sert de taux — pas de saisie supplémentaire nécessaire.
   const INSTRUMENTS = {
     EURUSD: { pip: 0.0001, contract: 100000, quote: 'USD', digits: 5 },
     GBPUSD: { pip: 0.0001, contract: 100000, quote: 'USD', digits: 5 },
@@ -387,12 +391,35 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
     USDJPY: { pip: 0.01, contract: 100000, quote: 'JPY', digits: 3 },
     USDCHF: { pip: 0.0001, contract: 100000, quote: 'CHF', digits: 5 },
     USDCAD: { pip: 0.0001, contract: 100000, quote: 'CAD', digits: 5 },
+    // paires JPY croisées : pip = 0.01 (deux décimales JPY), cotation JPY
+    EURJPY: { pip: 0.01, contract: 100000, quote: 'JPY', digits: 3, convPair: 'USDJPY' },
+    GBPJPY: { pip: 0.01, contract: 100000, quote: 'JPY', digits: 3, convPair: 'USDJPY' },
+    AUDJPY: { pip: 0.01, contract: 100000, quote: 'JPY', digits: 3, convPair: 'USDJPY' },
+    NZDJPY: { pip: 0.01, contract: 100000, quote: 'JPY', digits: 3, convPair: 'USDJPY' },
+    CADJPY: { pip: 0.01, contract: 100000, quote: 'JPY', digits: 3, convPair: 'USDJPY' },
+    CHFJPY: { pip: 0.01, contract: 100000, quote: 'JPY', digits: 3, convPair: 'USDJPY' },
+    // croisés CHF / CAD / GBP / AUD / NZD
+    EURCHF: { pip: 0.0001, contract: 100000, quote: 'CHF', digits: 5, convPair: 'USDCHF' },
+    GBPCHF: { pip: 0.0001, contract: 100000, quote: 'CHF', digits: 5, convPair: 'USDCHF' },
+    AUDCHF: { pip: 0.0001, contract: 100000, quote: 'CHF', digits: 5, convPair: 'USDCHF' },
+    NZDCHF: { pip: 0.0001, contract: 100000, quote: 'CHF', digits: 5, convPair: 'USDCHF' },
+    CADCHF: { pip: 0.0001, contract: 100000, quote: 'CHF', digits: 5, convPair: 'USDCHF' },
+    EURCAD: { pip: 0.0001, contract: 100000, quote: 'CAD', digits: 5, convPair: 'USDCAD' },
+    GBPCAD: { pip: 0.0001, contract: 100000, quote: 'CAD', digits: 5, convPair: 'USDCAD' },
+    AUDCAD: { pip: 0.0001, contract: 100000, quote: 'CAD', digits: 5, convPair: 'USDCAD' },
+    NZDCAD: { pip: 0.0001, contract: 100000, quote: 'CAD', digits: 5, convPair: 'USDCAD' },
+    EURGBP: { pip: 0.0001, contract: 100000, quote: 'GBP', digits: 5, convPair: 'GBPUSD' },
+    EURAUD: { pip: 0.0001, contract: 100000, quote: 'AUD', digits: 5, convPair: 'AUDUSD' },
+    EURNZD: { pip: 0.0001, contract: 100000, quote: 'NZD', digits: 5, convPair: 'NZDUSD' },
+    GBPAUD: { pip: 0.0001, contract: 100000, quote: 'AUD', digits: 5, convPair: 'AUDUSD' },
+    GBPNZD: { pip: 0.0001, contract: 100000, quote: 'NZD', digits: 5, convPair: 'NZDUSD' },
+    AUDNZD: { pip: 0.0001, contract: 100000, quote: 'NZD', digits: 5, convPair: 'NZDUSD' },
     XAUUSD: { pip: 0.01, contract: 100, quote: 'USD', digits: 2 },
     XAGUSD: { pip: 0.001, contract: 5000, quote: 'USD', digits: 3 },
     US30:   { pip: 1, contract: 1, quote: 'USD', digits: 1 },
     NAS100: { pip: 1, contract: 1, quote: 'USD', digits: 1 },
     SPX500: { pip: 1, contract: 1, quote: 'USD', digits: 1 },
-    GER40:  { pip: 1, contract: 1, quote: 'EUR', digits: 1 },
+    GER40:  { pip: 1, contract: 1, quote: 'EUR', digits: 1, convPair: 'EURUSD' },
     BTCUSD: { pip: 1, contract: 1, quote: 'USD', digits: 2 },
     ETHUSD: { pip: 0.01, contract: 1, quote: 'USD', digits: 2 }
   };
@@ -416,26 +443,62 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
     'Énergie': { pip: 0.01, contract: 1000, quote: 'USD', digits: 2 },
     'Actions': { pip: 0.01, contract: 1, quote: 'USD', digits: 2 }
   };
+
+  // Devises de cotation reconnaissables (suffixe d'une paire Forex de 6 lettres)
+  // → permet de déduire specs et taux de conversion de N'IMPORTE QUELLE paire
+  // (exotiques comprises : USDMXN, EURNOK, TRYJPY…).
+  const QUOTES = new Set(['USD', 'JPY', 'CHF', 'CAD', 'GBP', 'AUD', 'NZD', 'EUR',
+    'MXN', 'NOK', 'SEK', 'DKK', 'ZAR', 'TRY', 'CNH', 'CNY', 'HUF', 'PLN', 'SGD', 'HKD', 'CZK']);
+  // Taux de conversion par défaut (devise → USD), modifiables dans le
+  // formulaire et mémorisés. Le champ reste éditable : ce sont des ordres de
+  // grandeur, pas des cours en temps réel.
+  const CONV_DEFAULTS = { USDJPY: 150, USDCHF: 0.88, USDCAD: 1.36, GBPUSD: 1.27,
+    AUDUSD: 0.65, NZDUSD: 0.60, EURUSD: 1.08 };
+
   function specOfMarket(symbol, market, overrides) {
     const n = normSymbol(symbol);
     if (overrides && overrides[n]) return overrides[n];
     if (INSTRUMENTS[n]) return INSTRUMENTS[n];
+    // paire Forex générique (6 lettres, suffixe = devise de cotation)
+    if (n.length === 6 && QUOTES.has(n.slice(3))) {
+      const quote = n.slice(3);
+      return { pip: quote === 'JPY' ? 0.01 : 0.0001, contract: 100000, quote, digits: quote === 'JPY' ? 3 : 5 };
+    }
     return MARKET_DEFAULTS[market] || { pip: 0.0001, contract: 100000, quote: 'USD', digits: 5 };
   }
 
+  // Informations de conversion devise de cotation → USD pour le formulaire :
+  // convNeeded = la devise de cotation n'est pas l'USD ; self = le symbole est
+  // lui-même la paire de conversion (son prix EST le taux, rien à saisir).
+  function convInfo(symbol, market, overrides) {
+    const n = normSymbol(symbol);
+    const spec = specOfMarket(n, market, overrides);
+    const quote = spec.quote || 'USD';
+    if (quote === 'USD') return { quote, convNeeded: false, self: false, convPair: null, defaultRate: null };
+    const convPair = spec.convPair || ('USD' + quote);
+    const self = n === convPair;
+    return { quote, convNeeded: true, self, convPair, defaultRate: CONV_DEFAULTS[convPair] || null };
+  }
+
   // Valeur en USD d'1 point (1 pip) pour 1.0 lot, au prix donné.
-  // Pour les paires dont la devise de cotation n'est pas l'USD (ex USDJPY),
-  // "price" sert de taux de conversion (prix de la paire elle-même).
-  function pointValueUSD(symbol, price, overrides) {
-    const s = specOf(symbol, overrides);
+  // Pour les paires dont la devise de cotation n'est pas l'USD, il faut un
+  // taux de conversion : soit le prix du symbole lui-même quand il EST la
+  // paire de conversion (USDJPY → JPY), soit un taux saisi/mémorisé
+  // (convRate — AUDJPY a besoin du cours USDJPY), sinon repli sur le prix du
+  // symbole (approximation).
+  function pointValueUSD(symbol, price, overrides, convRate) {
+    const n = normSymbol(symbol);
+    const s = specOf(n, overrides);
     const perPointQuote = s.contract * s.pip;      // en devise de cotation
     if (s.quote === 'USD') return perPointQuote;
-    const p = Number(price) || 1;
-    if (s.quote === 'JPY') return perPointQuote / p;
-    if (s.quote === 'EUR') return perPointQuote * 1.08; // approximation GER40 (surchargeable)
-    if (s.quote === 'CHF') return perPointQuote / p;    // USDCHF : prix = taux
-    if (s.quote === 'CAD') return perPointQuote / p;
-    return perPointQuote;
+    const ci = convInfo(n, undefined, overrides);
+    let rate;
+    if (ci.convNeeded && !ci.self && Number(convRate) > 0) rate = Number(convRate);
+    else if (ci.convNeeded && !ci.self) rate = ci.defaultRate || (Number(price) || 1); // repli : ordre de grandeur connu
+    else rate = Number(price) || 1;                // symbole = paire de conversion : son prix EST le taux
+    return ci.convPair && ci.convPair.slice(0, 3) === s.quote
+      ? perPointQuote * rate    // convPair « XXXUSD » : USD par unité de devise → ×taux
+      : perPointQuote / rate;   // convPair « USDXXX » : devise par USD → ÷taux
   }
 
   /* ---------- Calcul de lot (sizing) ---------- */
@@ -446,7 +509,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
   // slDistance : distance entrée→SL en unités de prix
   const LOT_STEP = 0.01; // centi-lot
   function calcLots(params) {
-    const { riskMinor, slDistance, symbol, entryPrice, accountCurrency, overrides } = params;
+    const { riskMinor, slDistance, symbol, entryPrice, accountCurrency, overrides, convRate } = params;
     const out = { lots: 0, centiLots: 0, actualRiskMinor: 0, riskUSD: 0, warnings: [] };
     if (!(slDistance > 0) || !(riskMinor > 0)) {
       out.warnings.push('Distance SL ou risque invalide.');
@@ -455,7 +518,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
     // Risque exprimé en USD (USC et cents USD valent tous deux 0.01 $)
     const riskUSD = Number(riskMinor) / 100;
     const s = specOf(symbol, overrides);
-    const pv = pointValueUSD(symbol, entryPrice, overrides); // valeur d'1 pip pour 1 lot
+    const pv = pointValueUSD(symbol, entryPrice, overrides, convRate); // valeur d'1 pip pour 1 lot
     // Perte par lot = (distance en pips) × valeur du pip
     const lossPerLotUSD = (slDistance / s.pip) * pv;
     if (!(lossPerLotUSD > 0)) { out.warnings.push('Valeur du point invalide.'); return out; }
@@ -481,14 +544,14 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
   // (1 minor = 1 cent USD) ou en USC (1 minor = 1 USC = 1 cent). Renvoie null
   // si les prix sont incomplets (trade 100 % manuel).
   function computeAutoPnl(params) {
-    const { entry, exit, lotsCenti, direction, symbol, market, accountCurrency, overrides } = params;
+    const { entry, exit, lotsCenti, direction, symbol, market, accountCurrency, overrides, convRate } = params;
     if (entry === null || entry === undefined || entry === '' || exit === null || exit === undefined || exit === '') return null;
     const e = Number(entry), x = Number(exit);
     if (!isFinite(e) || !isFinite(x) || !(Number(lotsCenti) > 0)) return null;
     const s = specOfMarket(symbol, market, overrides);
     const dirMult = direction === 'sell' ? -1 : 1;
     const pips = ((x - e) * dirMult) / s.pip;
-    const pv = pointValueUSD(symbol, e, overrides);
+    const pv = pointValueUSD(symbol, e, overrides, convRate);
     const pnlUSD = pips * pv * (Number(lotsCenti) / 100);
     return Math.round(pnlUSD * 100);
   }
@@ -1116,7 +1179,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
   const CALC = {
     minorPerMajor, toMinor, toMajor, round, round2, sum, avg, clamp,
     mulberry32, uscToUsd, usdToUsc, convertMinor, fmtMoney, fmtSigned,
-    INSTRUMENTS, MARKET_DEFAULTS, specOf, specOfMarket, normSymbol, pointValueUSD, calcLots, computeAutoPnl,
+    INSTRUMENTS, MARKET_DEFAULTS, CONV_DEFAULTS, specOf, specOfMarket, normSymbol, convInfo, pointValueUSD, calcLots, computeAutoPnl,
     theoreticalRR, netPnlMinor, computeTradeMetrics, whatIfHoldToTP,
     classify, filterTrades, sessionOf, dayKey,
     EMOTION_LIST, ERROR_LIST, GRADE_LIST,
@@ -1488,6 +1551,43 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
     eq('P&L auto compte USC → 111100', CALC.computeAutoPnl({ entry: 1.08450, exit: 1.09000, lotsCenti: 202, direction: 'buy', symbol: 'EURUSD', market: 'Forex', accountCurrency: 'USC' }), 111100);
     eq('specOfMarket symbole connu → table', CALC.specOfMarket('NAS100', 'Indices').contract, 1);
     eq('specOfMarket symbole inconnu → défaut du marché', CALC.specOfMarket('US500', 'Indices').pip, 1);
+
+    /* ===== 27. Paires croisées (AUDJPY, EURJPY, EURGBP…) : pip JPY + taux de conversion ===== */
+    // AUDJPY : pip 0.01, cotation JPY, taux USDJPY requis pour la conversion
+    const aj = CALC.specOf('AUDJPY');
+    eq('spec AUDJPY pip = 0.01', aj.pip, 0.01);
+    eq('spec AUDJPY quote = JPY', aj.quote, 'JPY');
+    eq('spec AUDJPY digits = 3', aj.digits, 3);
+    eq('convInfo AUDJPY → taux USDJPY requis', CALC.convInfo('AUDJPY', 'Forex').convPair, 'USDJPY');
+    eq('convInfo AUDJPY → non self', CALC.convInfo('AUDJPY', 'Forex').self, false);
+    approx('pointValueUSD AUDJPY taux 150 = 6.6667 $/pip/lot', CALC.pointValueUSD('AUDJPY', 95.50, null, 150), 100000 * 0.01 / 150, 0.001);
+    // sizing AUDJPY : risque 100 $, entrée 95.50, SL 95.10 (40 pips), USDJPY 150
+    // → perte/lot = 40 × 6.6667 = 266.67 $ → 100/266.67 = 0.375 → 0.37 lot (plancher, risque non dépassé)
+    const lotsAj = CALC.calcLots({ riskMinor: 10000, slDistance: 0.40, symbol: 'AUDJPY', entryPrice: 95.50, accountCurrency: 'USD', convRate: 150 });
+    eq('calcLots AUDJPY → 0.37 lot', lotsAj.lots, 0.37);
+    approx('calcLots AUDJPY risque réel ≈ 98.67 $', lotsAj.actualRiskUSD, 98.67, 0.02);
+    // sans taux saisi : repli sur l'ordre de grandeur CONV_DEFAULTS (150)
+    approx('pointValueUSD AUDJPY sans taux → défaut 150', CALC.pointValueUSD('AUDJPY', 95.50), 100000 * 0.01 / 150, 0.001);
+    // USDJPY : le prix du symbole EST le taux (comportement inchangé)
+    approx('pointValueUSD USDJPY @150 (self) = 6.6667', CALC.pointValueUSD('USDJPY', 150.00), 6.6667, 0.001);
+    // EURJPY : convertit par le taux USDJPY saisi, pas par son propre prix
+    approx('pointValueUSD EURJPY taux 150 = 6.6667 (≠ /155.5)', CALC.pointValueUSD('EURJPY', 155.50, null, 150), 6.6667, 0.001);
+    // EURGBP : convPair GBPUSD → multiplication par le taux
+    approx('pointValueUSD EURGBP taux 1.27 = 12.70 $/pip/lot', CALC.pointValueUSD('EURGBP', 0.84, null, 1.27), 12.70, 0.01);
+    // GER40 : valeur du point en EUR × EURUSD (1.08 par défaut, surchargeable)
+    approx('pointValueUSD GER40 défaut = 1.08', CALC.pointValueUSD('GER40', 18000), 1.08, 0.001);
+    approx('pointValueUSD GER40 taux 1.10', CALC.pointValueUSD('GER40', 18000, null, 1.10), 1.10, 0.001);
+    // P&L auto AUDJPY : 40 pips × 6.6667 × 1.0 lot = 266.67 $ → 26667
+    eq('P&L auto AUDJPY → 26667', CALC.computeAutoPnl({ entry: 95.50, exit: 95.90, lotsCenti: 100, direction: 'buy', symbol: 'AUDJPY', market: 'Forex', accountCurrency: 'USD', convRate: 150 }), 26667);
+    eq('P&L auto AUDJPY short → -26667', CALC.computeAutoPnl({ entry: 95.50, exit: 95.90, lotsCenti: 100, direction: 'sell', symbol: 'AUDJPY', market: 'Forex', accountCurrency: 'USD', convRate: 150 }), -26667);
+    // paires exotiques déduites du suffixe : USDMXN (self), TRYJPY (pip JPY)
+    eq('spec USDMXN déduite (quote MXN)', CALC.specOfMarket('USDMXN').quote, 'MXN');
+    eq('convInfo USDMXN → self (prix = taux)', CALC.convInfo('USDMXN').self, true);
+    eq('spec TRYJPY déduite pip 0.01', CALC.specOfMarket('TRYJPY').pip, 0.01);
+    eq('spec GBPNZD → convPair NZDUSD', CALC.specOf('GBPNZD').convPair, 'NZDUSD');
+    // cohérence risque % : 0.37 lot ≈ 98.67 $ = 0.99 % de 10 000 $ (< 1 % planifié)
+    const pctAj = lotsAj.actualRiskMinor / 1000000 * 100;
+    ok('risque % AUDJPY < risque planifié 1 %', pctAj > 0.9 && pctAj < 1, 'obtenu ' + pctAj + ' %');
 
     log('');
     log('====== RÉSULTATS : ' + out.passed + ' réussis, ' + out.failed + ' échoués ======');
@@ -2875,6 +2975,10 @@ const UI = (function () {
             <div><label class="fl">Risque (% du capital)</label><input type="number" step="0.1" min="0" class="inp" id="nt-riskpct" value="${s.riskDefaultPct}"></div>
             <div style="display:flex;align-items:flex-end"><button type="button" class="btn primary block" id="nt-calc">CALCULER</button></div>
           </div>
+          <div class="form-row" id="nt-convrow" style="margin-bottom:4px;display:none">
+            <div><label class="fl" id="nt-convlbl">Taux de conversion</label><input type="number" step="any" class="inp" id="nt-convrate" placeholder="cours actuel"></div>
+            <div class="mut" style="font-size:.72rem;align-self:end;padding-bottom:8px">Sert à convertir la valeur du point en USD (sizing, risque % et P&L auto). Mémorisé par paire.</div>
+          </div>
           <div class="mut" id="nt-calc-hint" style="font-size:.72rem">Remplit la taille : risque % ÷ (distance entrée→SL × valeur du point). Renseignez d'abord entrée et stop.</div>
         </div>
         <div id="nt-checklist"></div>
@@ -2948,12 +3052,39 @@ const UI = (function () {
       const cur = () => (accOf() || {}).currency || 'USD';
       const normSym = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-      // spécifications : table intégrée, sinon repli selon le marché choisi
+      // spécifications : table intégrée, repli selon le marché, ou déduction
+      // par suffixe (AUDJPY → cotation JPY, pip 0.01, taux USDJPY requis)
       function specNow() {
         const sym = normSym(q('#nt-symbol').value);
         const market = q('#nt-market').value;
         const spec = CALC.specOfMarket(sym, market);
-        return { spec, market, overrides: { [sym]: spec } };
+        const conv = CALC.convInfo(sym, market);
+        return { spec, market, conv, overrides: { [sym]: spec } };
+      }
+      // taux de conversion devise de cotation → USD (null si inutile : paire
+      // USD-quotée, ou symbole = paire de conversion elle-même)
+      let convPairShown = null;
+      const convCache = {}; // convPair → valeur saisie pendant la session
+      function convRateNow() {
+        const ci = specNow().conv;
+        if (!ci.convNeeded || ci.self) return null;
+        const el2 = q('#nt-convrate');
+        const v = Number(el2 && el2.value);
+        return isFinite(v) && v > 0 ? v : null;
+      }
+      // affiche/préremplit le champ de taux quand la paire en requiert un
+      function syncConvField() {
+        const ci = specNow().conv;
+        const row = q('#nt-convrow');
+        if (ci.convNeeded && !ci.self) {
+          if (convPairShown !== ci.convPair) {
+            convPairShown = ci.convPair;
+            const st = DB.settingsGet();
+            q('#nt-convrate').value = convCache[ci.convPair] ?? (st.convRates || {})[ci.convPair] ?? ci.defaultRate ?? '';
+            q('#nt-convlbl').textContent = `Taux ${ci.convPair} (convertit ${ci.quote} → USD)`;
+          }
+          row.style.display = '';
+        } else { row.style.display = 'none'; convPairShown = null; }
       }
       // taille convertie en lots selon l'unité choisie (lot(s) / unités)
       function lotsNow() {
@@ -2975,7 +3106,7 @@ const UI = (function () {
         const e = Number(q('#nt-entry').value), x = Number(p.price), lc = Math.round(Number(p.lots) * 100);
         if (!(e > 0) || !(x > 0) || !(lc > 0)) return null;
         const { overrides, market } = specNow();
-        return CALC.computeAutoPnl({ entry: e, exit: x, lotsCenti: lc, direction: dir, symbol: normSym(q('#nt-symbol').value), market, accountCurrency: cur(), overrides });
+        return CALC.computeAutoPnl({ entry: e, exit: x, lotsCenti: lc, direction: dir, symbol: normSym(q('#nt-symbol').value), market, accountCurrency: cur(), overrides, convRate: convRateNow() });
       }
       // jambes de P&L : partielles + reliquat fermé par la section Sortie
       function legs() {
@@ -2984,7 +3115,7 @@ const UI = (function () {
         const restC = sizeC() - out.reduce((su, l) => su + l.lotsCenti, 0);
         if (restC > 0 && e > 0 && x > 0) {
           const { overrides, market } = specNow();
-          out.push({ datetime: q('#nt-close').value, price: x, lotsCenti: restC, pnlMinor: CALC.computeAutoPnl({ entry: e, exit: x, lotsCenti: restC, direction: dir, symbol: normSym(q('#nt-symbol').value), market, accountCurrency: cur(), overrides }) });
+          out.push({ datetime: q('#nt-close').value, price: x, lotsCenti: restC, pnlMinor: CALC.computeAutoPnl({ entry: e, exit: x, lotsCenti: restC, direction: dir, symbol: normSym(q('#nt-symbol').value), market, accountCurrency: cur(), overrides, convRate: convRateNow() }) });
         }
         return out;
       }
@@ -3025,6 +3156,7 @@ const UI = (function () {
       function preview() {
         el.querySelectorAll('.cur-lbl').forEach(x => x.textContent = cur());
         const size = sizeC();
+        syncConvField(); // champ de taux visible/prérempli AVANT les calculs qui l'utilisent
         const rawSize = Number(q('#nt-size').value) || 0;
         // conversion d'unités affichée en direct
         const sp0 = specNow().spec;
@@ -3045,7 +3177,7 @@ const UI = (function () {
         let riskMinor = null;
         if (e > 0 && sl > 0 && size > 0) {
           const dist = Math.abs(e - sl);
-          if (dist > 0) riskMinor = Math.round((dist / spec.pip) * CALC.pointValueUSD(q('#nt-symbol').value, e, overrides) * (size / 100) * 100);
+          if (dist > 0) riskMinor = Math.round((dist / spec.pip) * CALC.pointValueUSD(q('#nt-symbol').value, e, overrides, convRateNow()) * (size / 100) * 100);
         }
         q('#ntk-risk').textContent = riskMinor !== null ? UI.money(riskMinor, cur()) : '—';
         q('#ntk-riskpct').textContent = riskMinor !== null && bal > 0 ? CALC.round2(riskMinor / bal * 100) + ' %' : '—';
@@ -3077,10 +3209,11 @@ const UI = (function () {
         }
       }
 
-      ['#nt-symbol', '#nt-market', '#nt-size', '#nt-unit', '#nt-entry', '#nt-sl', '#nt-tp', '#nt-open', '#nt-close', '#nt-exit', '#nt-comm', '#nt-swap', '#nt-fees', '#nt-mood', '#nt-mfe', '#nt-mae', '#nt-pnl', '#nt-rr', '#nt-riskpct', '#nt-setup', '#nt-account'].forEach(sel => {
+      ['#nt-symbol', '#nt-market', '#nt-size', '#nt-unit', '#nt-entry', '#nt-sl', '#nt-tp', '#nt-open', '#nt-close', '#nt-exit', '#nt-comm', '#nt-swap', '#nt-fees', '#nt-mood', '#nt-mfe', '#nt-mae', '#nt-pnl', '#nt-rr', '#nt-riskpct', '#nt-setup', '#nt-account', '#nt-convrate'].forEach(sel => {
         q(sel).addEventListener('input', preview);
         q(sel).addEventListener('change', preview);
       });
+      q('#nt-convrate').addEventListener('input', () => { if (convPairShown) convCache[convPairShown] = Number(q('#nt-convrate').value) || null; });
       ['#nt-account', '#nt-size', '#nt-unit', '#nt-symbol', '#nt-market'].forEach(sel => q(sel).addEventListener('change', renderParts));
       q('#nt-strategy').addEventListener('change', renderChecklist);
       el.querySelectorAll('.dir-btn').forEach(b => b.onclick = () => {
@@ -3099,12 +3232,12 @@ const UI = (function () {
         const riskMinor = Math.round(bal * (Number(q('#nt-riskpct').value) || 0) / 100);
         const dist = e > 0 && sl > 0 ? Math.abs(e - sl) : 0;
         if (!dist || !(riskMinor > 0)) { UI.toast('Renseignez d\'abord le prix d\'entrée, le stop et le risque %.', 'a'); return; }
-        const { overrides } = specNow();
-        const auto = CALC.calcLots({ riskMinor, slDistance: dist, symbol: normSym(q('#nt-symbol').value), entryPrice: e, accountCurrency: cur(), overrides });
+        const { overrides, conv } = specNow();
+        const auto = CALC.calcLots({ riskMinor, slDistance: dist, symbol: normSym(q('#nt-symbol').value), entryPrice: e, accountCurrency: cur(), overrides, convRate: convRateNow() });
         if (!auto.centiLots) { UI.toast(auto.warnings[0] || 'Calcul impossible — vérifiez les valeurs.', 'a'); return; }
         q('#nt-unit').value = 'lots';
         q('#nt-size').value = (auto.centiLots / 100).toFixed(2);
-        q('#nt-calc-hint').innerHTML = `Taille suggérée : <b>${(auto.centiLots / 100).toFixed(2)} lot(s)</b> — risque réel ≈ <b>${UI.money(auto.actualRiskMinor, cur())}</b>${auto.warnings.length ? ' · ⚠️ ' + auto.warnings.map(UI.esc).join(' · ') : ''}`;
+        q('#nt-calc-hint').innerHTML = `Taille suggérée : <b>${(auto.centiLots / 100).toFixed(2)} lot(s)</b> — risque réel ≈ <b>${UI.money(auto.actualRiskMinor, cur())}</b>${conv.convNeeded && !conv.self && convRateNow() ? ` · taux ${conv.convPair} : ${convRateNow()}` : ''}${auto.warnings.length ? ' · ⚠️ ' + auto.warnings.map(UI.esc).join(' · ') : ''}`;
         renderParts(); preview();
       };
       renderChecklist();
@@ -3141,7 +3274,7 @@ const UI = (function () {
         const closedAt = isClosed ? (closedAtIn || (legsOut.length ? legsOut[legsOut.length - 1].datetime : openedAt)) : null;
         // reliquat fermé par la section Sortie (P&L manuel prioritaire, sinon calcul auto)
         if (isClosed && restC > 0) {
-          const auto = exitPrice !== null && e ? CALC.computeAutoPnl({ entry: e, exit: exitPrice, lotsCenti: restC, direction: dir, symbol: sym, market, accountCurrency: a.currency, overrides: specNow().overrides }) : null;
+          const auto = exitPrice !== null && e ? CALC.computeAutoPnl({ entry: e, exit: exitPrice, lotsCenti: restC, direction: dir, symbol: sym, market, accountCurrency: a.currency, overrides: specNow().overrides, convRate: convRateNow() }) : null;
           const restPnl = pnlManual !== null ? pnlManual - sumPnl : auto;
           if (restPnl === null) { UI.toast('Pour clôturer : saisissez le prix de sortie (P&L calculé) ou le P&L final.', 'a'); return; }
           legsOut.push({ id: DB.uuid(), datetime: closedAt, price: exitPrice, lotsCenti: restC, pnlMinor: restPnl });
@@ -3151,6 +3284,9 @@ const UI = (function () {
         const rrM = q('#nt-rr').value === '' ? null : Number(q('#nt-rr').value);
         const bal = accBalance(a, state.trades).balance;
         const riskPct = Number(q('#nt-riskpct').value) || 0;
+        // mémoriser le taux de conversion utilisé (préremplissage du prochain trade)
+        const crNow = convRateNow();
+        if (convPairShown && crNow) DB.settingsSet({ convRates: Object.assign({}, DB.settingsGet().convRates, { [convPairShown]: crNow }) });
         const strat = state.strategies.find(x => x.id === q('#nt-strategy').value);
         const clItems = strat && strat.checklist.length ? strat.checklist.map((c, i) => ({ label: c.label, ok: q(`[data-cl="${i}"]`).checked })) : [];
         const checked = clItems.filter(x => x.ok).length;
@@ -3158,7 +3294,7 @@ const UI = (function () {
           id: DB.uuid(), journalId: state.journal.id, accountId: a.id, currency: a.currency,
           symbol: sym, market, direction: dir, status: isClosed ? 'closed' : 'open',
           openedAt, closedAt,
-          initial: { entry: e, sl, tp, riskMinor: Math.round(bal * riskPct / 100), riskPct, lotsCenti: size, balanceMinorAtOpen: bal, theoreticalRR: rrM !== null ? rrM : CALC.theoreticalRR(e, sl, tp) },
+          initial: { entry: e, sl, tp, riskMinor: Math.round(bal * riskPct / 100), riskPct, lotsCenti: size, balanceMinorAtOpen: bal, theoreticalRR: rrM !== null ? rrM : CALC.theoreticalRR(e, sl, tp), convRate: crNow },
           currentSL: sl, currentTP: tp,
           partials: legsOut,
           commissionsMinor: CALC.toMinor(Number(q('#nt-comm').value) || 0, a.currency),
