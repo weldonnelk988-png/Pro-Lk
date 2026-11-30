@@ -1515,7 +1515,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
    ===================================================================== */
 const DB = (function () {
   'use strict';
-  const NAME = 'carnet-pro', VERSION = 1;
+  const NAME = 'carnet-pro', VERSION = 2;
   let _db = null;
 
   const STORES = ['journals', 'accounts', 'trades', 'strategies', 'diary', 'reviews', 'payouts', 'images', 'econ'];
@@ -1529,32 +1529,32 @@ const DB = (function () {
     if (_db) return Promise.resolve(_db);
     return new Promise((res, rej) => {
       const rq = indexedDB.open(NAME, VERSION);
+      // Schéma complet : chaque store avec ses index. La migration est
+      // idempotente — elle crée ce qui manque (stores OU index) sur une base
+      // installée par une version antérieure de l'app.
+      const SCHEMA = [
+        ['journals', null, []],
+        ['accounts', null, ['journalId']],
+        ['trades', null, ['journalId', 'accountId', 'closedAt']],
+        ['strategies', null, ['journalId']],
+        ['diary', null, ['date']],
+        ['reviews', null, []],
+        ['payouts', null, ['accountId']],
+        ['images', null, ['tradeId']],
+        ['econ', null, ['date']]
+      ];
       rq.onupgradeneeded = e => {
         const db = rq.result;
-        if (!db.objectStoreNames.contains('journals')) db.createObjectStore('journals', { keyPath: 'id' });
-        if (!db.objectStoreNames.contains('accounts')) {
-          const s = db.createObjectStore('accounts', { keyPath: 'id' }); s.createIndex('journalId', 'journalId');
-        }
-        if (!db.objectStoreNames.contains('trades')) {
-          const s = db.createObjectStore('trades', { keyPath: 'id' });
-          s.createIndex('journalId', 'journalId'); s.createIndex('accountId', 'accountId'); s.createIndex('closedAt', 'closedAt');
-        }
-        if (!db.objectStoreNames.contains('strategies')) {
-          const s = db.createObjectStore('strategies', { keyPath: 'id' }); s.createIndex('journalId', 'journalId');
-        }
-        if (!db.objectStoreNames.contains('diary')) {
-          const s = db.createObjectStore('diary', { keyPath: 'id' }); s.createIndex('date', 'date');
-        }
-        if (!db.objectStoreNames.contains('reviews')) db.createObjectStore('reviews', { keyPath: 'id' });
-        if (!db.objectStoreNames.contains('payouts')) {
-          const s = db.createObjectStore('payouts', { keyPath: 'id' }); s.createIndex('accountId', 'accountId');
-        }
-        if (!db.objectStoreNames.contains('images')) {
-          const s = db.createObjectStore('images', { keyPath: 'id' }); s.createIndex('tradeId', 'tradeId');
-        }
-        if (!db.objectStoreNames.contains('econ')) {
-          const s = db.createObjectStore('econ', { keyPath: 'id' }); s.createIndex('date', 'date');
-        }
+        const upTx = e.target.transaction; // transaction de migration
+        SCHEMA.forEach(([name, keyPath, indexes]) => {
+          let s;
+          if (!db.objectStoreNames.contains(name)) {
+            s = db.createObjectStore(name, { keyPath: keyPath || 'id' });
+          } else {
+            s = upTx.objectStore(name); // store existant : ajouter les index manquants
+          }
+          (indexes || []).forEach(ix => { if (!s.indexNames.contains(ix)) s.createIndex(ix, ix); });
+        });
       };
       rq.onsuccess = () => { _db = rq.result; res(_db); };
       rq.onerror = () => rej(rq.error);
@@ -1575,7 +1575,13 @@ const DB = (function () {
   }).then(v => { touch(); return v; });
   const get = (store, id) => tx(store, 'readonly').then(s => req(s.get(id)));
   const all = store => tx(store, 'readonly').then(s => req(s.getAll()));
-  const byIndex = (store, idx, val) => tx(store, 'readonly').then(s => req(s.index(idx).getAll(val)));
+  // Lecture par index avec repli : si l'index manque encore dans la base
+  // locale (installation très ancienne), on filtre après un getAll plutôt
+  // que de laisser l'erreur tuer silencieusement l'appelant.
+  const byIndex = (store, idx, val) => tx(store, 'readonly').then(s =>
+    s.indexNames.contains(idx)
+      ? req(s.index(idx).getAll(val))
+      : req(s.getAll()).then(rows => rows.filter(r => r[idx] === val)));
   const del = (store, id) => tx(store, 'readwrite').then(s => req(s.delete(id))).then(v => { touch(); return v; });
   const clearStore = store => tx(store, 'readwrite').then(s => req(s.clear()));
   function count(store) { return tx(store, 'readonly').then(s => req(s.count())); }
@@ -2214,6 +2220,9 @@ const UI = (function () {
   }
   function modal(html) {
     const root = document.getElementById('modal-root');
+    // remplacer au lieu d'empiler : un modal résiduel ne doit jamais masquer
+    // la nouvelle fiche (clic sur un trade pendant qu'un modal est ouvert)
+    root.querySelectorAll('.modal').forEach(m => m.remove());
     const wrap = document.createElement('div');
     wrap.className = 'modal';
     wrap.innerHTML = `<div class="modal-bg"></div><div class="modal-box">${html}</div>`;
@@ -2374,6 +2383,16 @@ const UI = (function () {
 
   /* ---------- Modale détail trade (composant partagé) ---------- */
   async function openTrade(tradeId, focusClose) {
+    try {
+      await openTradeInner(tradeId, focusClose);
+    } catch (e) {
+      // aucune erreur ne doit mourir en silence : la fiche ne s'ouvre pas
+      // sans que l'utilisateur sache pourquoi
+      console.error('openTrade', tradeId, e);
+      UI.toast('Impossible d\'ouvrir la fiche : ' + (e && e.message ? e.message : e), 'r');
+    }
+  }
+  async function openTradeInner(tradeId, focusClose) {
     const t = await DB.get('trades', tradeId);
     if (!t) { UI.toast('Trade introuvable', 'r'); return; }
     const m = CALC.computeTradeMetrics(t);
@@ -4883,6 +4902,19 @@ const UI = (function () {
       try { navigator.serviceWorker.register('./pwa/sw.js').catch(() => {}); } catch (e) {}
     }
   }
+
+  // Capteur global : toute erreur non gérée devient VISIBLE (toast) au lieu
+  // de tuer un handler en silence (fiche qui ne s'ouvre pas, sauvegarde qui
+  // ne part pas sans explication).
+  window.addEventListener('unhandledrejection', e => {
+    console.error('Promesse rejetée :', e.reason);
+    try { UI.toast('Erreur inattendue : ' + ((e.reason && e.reason.message) || e.reason), 'r'); } catch (_) {}
+  });
+  window.addEventListener('error', e => {
+    if (!e.message) return; // erreur de ressource (image…) : sans objet pour un toast
+    console.error('Erreur JS :', e.message);
+    try { UI.toast('Erreur : ' + e.message, 'r'); } catch (_) {}
+  });
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
