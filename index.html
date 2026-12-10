@@ -239,6 +239,58 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
 .score-ring::before{content:"";position:absolute;inset:7px;border-radius:50%;background:var(--panel)}
 .score-ring b{position:relative;font-size:1.15rem}
 .streak-badge{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:12px;background:var(--panel2);border:1px solid var(--border);font-size:.8rem;font-weight:650}
+
+/* =====================================================================
+   POLISH v2 — effets & micro-interactions (respecte prefers-reduced-motion)
+   ===================================================================== */
+@keyframes pagein{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+#main.page-go{animation:pagein .3s cubic-bezier(.22,.8,.36,1)}
+@keyframes modalpop{from{opacity:0;transform:scale(.96) translateY(8px)}to{opacity:1;transform:none}}
+.modal-box{animation:modalpop .22s cubic-bezier(.22,.8,.36,1)}
+@keyframes sheetup{from{transform:translateY(60px);opacity:0}to{transform:none;opacity:1}}
+#sheet.open .sheet-panel{animation:sheetup .24s cubic-bezier(.22,.8,.36,1)}
+.toast{transition:transform .3s,opacity .3s}
+.toast.out{transform:translateX(16px);opacity:0}
+@media(hover:hover){
+  .card,.kpi{transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+  .card:hover,.kpi:hover{transform:translateY(-2px);border-color:var(--border2);box-shadow:var(--shadow)}
+}
+.btn.primary,.bn-fab button{position:relative;overflow:hidden}
+.btn.primary::after,.bn-fab button::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 42%,rgba(255,255,255,.22) 50%,transparent 58%);transform:translateX(-130%);transition:transform .55s ease;pointer-events:none}
+.btn.primary:hover::after,.bn-fab button:hover::after{transform:translateX(130%)}
+.btn:focus-visible,.inp:focus-visible,.tab:focus-visible,.side-item:focus-visible,.bn-item:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.progress i{position:relative;overflow:hidden}
+.progress.live i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.25),transparent);animation:stripes 1.6s linear infinite}
+@keyframes stripes{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@property --p{syntax:'<number>';inherits:false;initial-value:0}
+.score-ring{transition:--p .9s cubic-bezier(.22,.8,.36,1)}
+body::before{content:"";position:fixed;inset:-30%;z-index:-1;pointer-events:none;background:
+  radial-gradient(38% 32% at 18% 12%,rgba(91,140,255,.075),transparent 70%),
+  radial-gradient(30% 30% at 82% 8%,rgba(34,211,238,.055),transparent 70%),
+  radial-gradient(36% 34% at 70% 88%,rgba(167,139,250,.05),transparent 70%);
+  animation:aurora 26s ease-in-out infinite alternate}
+@keyframes aurora{from{transform:translate(0,0) rotate(0deg)}to{transform:translate(2.2%,-1.8%) rotate(2.4deg)}}
+[data-theme="light"] body::before{opacity:.75}
+@keyframes kpiin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.grid-kpi .kpi{animation:kpiin .35s ease backwards}
+.grid-kpi .kpi:nth-child(2){animation-delay:.04s}
+.grid-kpi .kpi:nth-child(3){animation-delay:.08s}
+.grid-kpi .kpi:nth-child(4){animation-delay:.12s}
+.grid-kpi .kpi:nth-child(5){animation-delay:.16s}
+.grid-kpi .kpi:nth-child(6){animation-delay:.2s}
+
+/* ---------- Marché en ligne (taux, référence, graphique) ---------- */
+.mkt-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.74rem;color:var(--muted);margin:8px 2px 0}
+.mkt-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:.7rem;font-weight:650;border:1px solid var(--border);color:var(--faint)}
+.mkt-chip.live{background:var(--green-soft);color:var(--green);border-color:rgba(34,197,94,.35)}
+.mkt-chip .dot{animation:blink 1.6s ease infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+.tv-box{margin-top:10px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--panel2)}
+.tv-box .tradingview-widget-container,.tv-box iframe{width:100%;min-height:420px;display:block}
+.tv-fallback{padding:20px;text-align:center;color:var(--faint);font-size:.82rem}
+.spinner{width:15px;height:15px;border:2px solid var(--border2);border-top-color:var(--primary);border-radius:50%;display:inline-block;animation:spin .7s linear infinite;vertical-align:-3px;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+
 @media(max-width:640px){
   #main{padding:14px 12px}
   .card{padding:13px;border-radius:12px}
@@ -455,6 +507,13 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
   const CONV_DEFAULTS = { USDJPY: 150, USDCHF: 0.88, USDCAD: 1.36, GBPUSD: 1.27,
     AUDUSD: 0.65, NZDUSD: 0.60, EURUSD: 1.08 };
 
+  // Taux de change « en ligne » (devise → USD), alimentés par le module
+  // ONLINE (open.er-api.com ou repli BCE) et mémorisés. Prioritaires sur
+  // CONV_DEFAULTS ; null = aucune donnée en ligne (comportement hors ligne).
+  let liveRates = null;
+  function setLiveRates(map) { liveRates = (map && typeof map === 'object') ? map : null; }
+  function liveRate(pair) { return (liveRates && liveRates[pair] > 0) ? liveRates[pair] : null; }
+
   function specOfMarket(symbol, market, overrides) {
     const n = normSymbol(symbol);
     if (overrides && overrides[n]) return overrides[n];
@@ -469,15 +528,38 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
 
   // Informations de conversion devise de cotation → USD pour le formulaire :
   // convNeeded = la devise de cotation n'est pas l'USD ; self = le symbole est
-  // lui-même la paire de conversion (son prix EST le taux, rien à saisir).
+  // lui-même la paire de conversion (son prix EST le taux, rien à saisir) ;
+  // live = un taux en ligne est disponible pour cette paire.
   function convInfo(symbol, market, overrides) {
     const n = normSymbol(symbol);
     const spec = specOfMarket(n, market, overrides);
     const quote = spec.quote || 'USD';
-    if (quote === 'USD') return { quote, convNeeded: false, self: false, convPair: null, defaultRate: null };
+    if (quote === 'USD') return { quote, convNeeded: false, self: false, convPair: null, defaultRate: null, live: false };
     const convPair = spec.convPair || ('USD' + quote);
     const self = n === convPair;
-    return { quote, convNeeded: true, self, convPair, defaultRate: CONV_DEFAULTS[convPair] || null };
+    const lr = liveRate(convPair);
+    return { quote, convNeeded: true, self, convPair,
+      defaultRate: lr || CONV_DEFAULTS[convPair] || null, live: lr !== null };
+  }
+
+  // Cours d'une paire Forex « BASEQUOTE » depuis des taux exprimés vis-à-vis
+  // de l'USD (ex : { JPY: 150, AUD: 0.65 }) : AUDJPY = JPY par AUD = JPY/USD ÷ AUD/USD.
+  function pairRate(symbol, rates) {
+    const n = normSymbol(symbol);
+    if (!rates || n.length !== 6) return null;
+    const b = Number(rates[n.slice(0, 3)]), q = Number(rates[n.slice(3)]);
+    return (b > 0 && q > 0) ? q / b : null;
+  }
+
+  // Symbole TradingView pour le graphique en ligne (null = non cartographié)
+  const TV_MAP = { XAUUSD: 'OANDA:XAUUSD', XAGUSD: 'OANDA:XAGUSD',
+    US30: 'TVC:DJI', NAS100: 'NASDAQ:NDX', SPX500: 'TVC:SPX', GER40: 'XETR:DAX',
+    BTCUSD: 'BITSTAMP:BTCUSD', ETHUSD: 'BITSTAMP:ETHUSD' };
+  function tvSymbol(symbol) {
+    const n = normSymbol(symbol);
+    if (TV_MAP[n]) return TV_MAP[n];
+    if (n.length === 6) return 'FX:' + n.slice(0, 3) + n.slice(3);
+    return null;
   }
 
   // Valeur en USD d'1 point (1 pip) pour 1.0 lot, au prix donné.
@@ -1180,6 +1262,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
     minorPerMajor, toMinor, toMajor, round, round2, sum, avg, clamp,
     mulberry32, uscToUsd, usdToUsc, convertMinor, fmtMoney, fmtSigned,
     INSTRUMENTS, MARKET_DEFAULTS, CONV_DEFAULTS, specOf, specOfMarket, normSymbol, convInfo, pointValueUSD, calcLots, computeAutoPnl,
+    setLiveRates, liveRate, pairRate, tvSymbol,
     theoreticalRR, netPnlMinor, computeTradeMetrics, whatIfHoldToTP,
     classify, filterTrades, sessionOf, dayKey,
     EMOTION_LIST, ERROR_LIST, GRADE_LIST,
@@ -1588,6 +1671,30 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.82rem;min-width:560px}
     // cohérence risque % : 0.37 lot ≈ 98.67 $ = 0.99 % de 10 000 $ (< 1 % planifié)
     const pctAj = lotsAj.actualRiskMinor / 1000000 * 100;
     ok('risque % AUDJPY < risque planifié 1 %', pctAj > 0.9 && pctAj < 1, 'obtenu ' + pctAj + ' %');
+
+    /* ===== 28. Taux en ligne : setLiveRates, pairRate, tvSymbol ===== */
+    // pairRate : cours d'une paire depuis des taux vis-à-vis de l'USD
+    const RATES = { JPY: 151.2, AUD: 0.6552, CHF: 0.882, CAD: 1.362, GBP: 1.265, NZD: 0.601, EUR: 1.085, MXN: 17.1 };
+    approx('pairRate AUDJPY = JPY/AUD', CALC.pairRate('AUDJPY', RATES), 151.2 / 0.6552, 0.0001);
+    approx('pairRate EURGBP = GBP/EUR', CALC.pairRate('EURGBP', RATES), 1.265 / 1.085, 0.0001);
+    eq('pairRate devise absente (XAUUSD) → null', CALC.pairRate('XAUUSD', RATES), null);
+    eq('pairRate sans taux → null', CALC.pairRate('EURUSD', null), null);
+    // tvSymbol : paires FX génériques, mapping spécial, non cartographié
+    eq('tvSymbol EURJPY → FX:EURJPY', CALC.tvSymbol('eurjpy'), 'FX:EURJPY');
+    eq('tvSymbol XAUUSD → OANDA:XAUUSD', CALC.tvSymbol('XAUUSD'), 'OANDA:XAUUSD');
+    eq('tvSymbol NAS100 → NASDAQ:NDX', CALC.tvSymbol('NAS100'), 'NASDAQ:NDX');
+    eq('tvSymbol action non cartographiée → null', CALC.tvSymbol('AAPL'), null);
+    // setLiveRates : taux en ligne prioritaires sur les ordres de grandeur
+    CALC.setLiveRates({ USDJPY: 151.2, USDCHF: 0.882, USDCAD: 1.362, GBPUSD: 1.265, AUDUSD: 0.6552, NZDUSD: 0.601, EURUSD: 1.085 });
+    eq('convInfo AUDJPY live → defaultRate 151.2', CALC.convInfo('AUDJPY', 'Forex').defaultRate, 151.2);
+    eq('convInfo AUDJPY live → flag live', CALC.convInfo('AUDJPY', 'Forex').live, true);
+    approx('pointValueUSD AUDJPY utilise le taux live', CALC.pointValueUSD('AUDJPY', 95.50), 100000 * 0.01 / 151.2, 0.001);
+    const lotsLive = CALC.calcLots({ riskMinor: 10000, slDistance: 0.40, symbol: 'AUDJPY', entryPrice: 95.50, accountCurrency: 'USD' });
+    // sans convRate explicite : le taux live alimente le sizing → 0.37 lot (plancher)
+    eq('calcLots AUDJPY (taux live) → 0.37 lot', lotsLive.lots, 0.37);
+    CALC.setLiveRates(null);
+    eq('convInfo AUDJPY après reset → défaut 150', CALC.convInfo('AUDJPY', 'Forex').defaultRate, 150);
+    eq('convInfo AUDJPY après reset → non live', CALC.convInfo('AUDJPY', 'Forex').live, false);
 
     log('');
     log('====== RÉSULTATS : ' + out.passed + ' réussis, ' + out.failed + ' échoués ======');
@@ -2260,6 +2367,9 @@ const UI = (function () {
 
   async function route() {
     await refresh();
+    // navigation = fermeture des superpositions résiduelles (modale, feuille)
+    document.getElementById('modal-root').innerHTML = '';
+    closeSheet();
     const { id, params } = currentRoute();
     const page = PAGES[id];
     document.title = 'CARNET PRO — ' + (page ? page.title : 'Journal');
@@ -2272,6 +2382,10 @@ const UI = (function () {
       main.innerHTML = `<div class="card"><div class="card-t">Erreur d'affichage</div><div class="mut" style="font-size:.85rem">${esc(e.message)}</div></div>`;
       console.error(e);
     }
+    // transition de page (relancée à chaque navigation)
+    main.classList.remove('page-go');
+    void main.offsetWidth;
+    main.classList.add('page-go');
     window.scrollTo({ top: 0 });
   }
 
@@ -2316,7 +2430,7 @@ const UI = (function () {
     el.className = 'toast ' + (type || '');
     el.textContent = msg;
     document.getElementById('toast-root').appendChild(el);
-    setTimeout(() => el.remove(), 4200);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); }, 3800);
   }
   function modal(html) {
     const root = document.getElementById('modal-root');
@@ -2430,6 +2544,18 @@ const UI = (function () {
   function kpi(label, value, sub, clsName) {
     return `<div class="kpi"><div class="kpi-l">${esc(label)}</div><div class="kpi-v ${clsName || ''}">${value}</div><div class="kpi-d">${sub || ''}</div></div>`;
   }
+  // compte à rebours visuel : anime un montant (mineur → formaté) dans un élément
+  function countUp(el, minor, cur, dur) {
+    if (!el) return;
+    const D = dur || 650;
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = CALC.fmtMoney(minor, cur); return; }
+    const t0 = performance.now();
+    (function step(t) {
+      const k = Math.min(1, (t - t0) / D), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = CALC.fmtMoney(Math.round(minor * e), cur);
+      if (k < 1) requestAnimationFrame(step);
+    })(t0);
+  }
   function empty(msg) { return `<div class="empty">${msg}</div>`; }
   function table(headers, rows, opts) {
     const o = opts || {};
@@ -2443,7 +2569,7 @@ const UI = (function () {
     icon, state, refresh, acc, dispCur, curOf, money, signed, cls, esc, dt, dateFR,
     PAGES, registerPages, route, go, renderNav, openSheet, closeSheet,
     applyTheme, toggleTheme, toast, modal, confirmBox,
-    lineChart, candleChart, barChart, bindTips, kpi, empty, table
+    lineChart, candleChart, barChart, bindTips, kpi, empty, table, countUp
   };
 })();
 </script>
@@ -2517,6 +2643,8 @@ const UI = (function () {
       ${t.grade ? `<span class="badge ${t.grade}">Exécution ${t.grade}</span>` : ''}
     </div>
     <div class="mut" style="font-size:.78rem;margin-bottom:10px">${UI.dateFR(t.openedAt)} → ${t.closedAt ? UI.dateFR(t.closedAt) : 'en cours'} · ${UI.esc(a ? a.name : '?')} · ${UI.esc(strat ? strat.name : 'sans stratégie')}</div>
+    <button class="btn block" id="td-tvbtn" style="margin-bottom:10px">📈 Graphique du marché (TradingView, en ligne)</button>
+    <div id="td-tvbox" class="tv-box" hidden></div>
 
     <div class="grid-kpi" style="margin-bottom:10px">
       ${UI.kpi('P&L net', `<span class="${UI.cls(m.netPnlMinor)}">${UI.signed(m.netPnlMinor, c)}</span>`, classification === 'be' ? 'zone breakeven' : (m.actualRR !== null ? CALC.round2(m.actualRR) + 'R' : ''))}
@@ -2631,6 +2759,12 @@ const UI = (function () {
     const closeRefresh = () => { mod.close(); UI.route(); };
     const save = async patch => { await DB.put('trades', Object.assign({}, t, patch)); };
     if (focusClose && q('#close-pnl')) { q('#close-pnl').focus(); q('#close-pnl').scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    // graphique du marché chargé uniquement à la demande (dégradé hors ligne)
+    q('#td-tvbtn').onclick = () => {
+      const box = q('#td-tvbox');
+      box.hidden = !box.hidden;
+      if (!box.hidden) ONLINE.mountChart(box, t.symbol);
+    };
 
     if (q('#p-add')) q('#p-add').onclick = async () => {
       const lots = Math.round(Number(q('#p-lots').value) * 100);
@@ -2781,7 +2915,7 @@ const UI = (function () {
       ${demoBanner(state)}
       ${!state.accounts.length ? UI.empty('<b>Bienvenue dans CARNET PRO !</b><br>Commencez par créer votre premier compte de trading.') + `<div style="text-align:center"><button class="btn primary" data-nav="accounts">Créer un compte</button></div>` : ''}
       <div class="grid-kpi">
-        ${UI.kpi('Capital total', UI.money(totalBalance, 'USD'), 'tous comptes convertis en $')}
+        ${UI.kpi('Capital total', `<span data-cu="${totalBalance}">${UI.money(totalBalance, 'USD')}</span>`, 'tous comptes convertis en $')}
         ${UI.kpi('Ce mois-ci', `<span class="${UI.cls(monthNet)}">${UI.signed(monthNet, cur)}</span>`, stats.count + ' trades clôturés au total')}
         ${UI.kpi('Winrate', stats.winrate + ' %', stats.wins + 'G / ' + stats.losses + 'P' + (stats.be ? ' / ' + stats.be + 'BE' : ''))}
         ${UI.kpi('Profit factor', stats.profitFactor === null ? '∞' : stats.profitFactor, 'gain brut / perte brute')}
@@ -2825,6 +2959,7 @@ const UI = (function () {
       </div>`;
       el.querySelectorAll('[data-trade]').forEach(tr => tr.onclick = () => openTrade(tr.getAttribute('data-trade')));
       el.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => UI.go(b.getAttribute('data-nav')));
+      el.querySelectorAll('[data-cu]').forEach(x => UI.countUp(x, Number(x.getAttribute('data-cu')), 'USD'));
       UI.bindTips(el);
     }
   },
@@ -2978,8 +3113,14 @@ const UI = (function () {
           <div class="form-row" id="nt-convrow" style="margin-bottom:4px;display:none">
             <div><label class="fl" id="nt-convlbl">Taux de conversion</label><input type="number" step="any" class="inp" id="nt-convrate" placeholder="cours actuel"></div>
             <div class="mut" style="font-size:.72rem;align-self:end;padding-bottom:8px">Sert à convertir la valeur du point en USD (sizing, risque % et P&L auto). Mémorisé par paire.</div>
+            <div style="display:flex;align-items:flex-end"><button type="button" class="btn block" id="nt-convlive">⟳ Taux en direct</button></div>
           </div>
+          <div class="mkt-line" id="nt-mktstat" style="display:none"></div>
           <div class="mut" id="nt-calc-hint" style="font-size:.72rem">Remplit la taille : risque % ÷ (distance entrée→SL × valeur du point). Renseignez d'abord entrée et stop.</div>
+        </div>
+        <div style="margin:2px 0 12px">
+          <button type="button" class="btn block" id="nt-tvopen">📈 Contexte graphique (TradingView, en ligne)</button>
+          <div id="nt-tvbox" class="tv-box" hidden></div>
         </div>
         <div id="nt-checklist"></div>
 
@@ -2988,6 +3129,10 @@ const UI = (function () {
           <div><label class="fl">Prix d'entrée *</label><input type="number" step="any" class="inp" id="nt-entry"></div>
           <div><label class="fl">Stop loss</label><input type="number" step="any" class="inp" id="nt-sl"></div>
           <div><label class="fl">Take profit (objectif)</label><input type="number" step="any" class="inp" id="nt-tp"></div>
+        </div>
+        <div class="mkt-line" id="nt-priceline" style="display:none">
+          <button type="button" class="btn sm" id="nt-refprice">🎯 Prix de référence</button>
+          <span class="mkt-chip" id="nt-refchip">cours de change ≈ 24 h — pas un tick temps réel</span>
         </div>
         <div class="form-row">
           <div><label class="fl">Date & heure *</label><input type="datetime-local" class="inp" id="nt-open" value="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)}"></div>
@@ -3081,10 +3226,23 @@ const UI = (function () {
             convPairShown = ci.convPair;
             const st = DB.settingsGet();
             q('#nt-convrate').value = convCache[ci.convPair] ?? (st.convRates || {})[ci.convPair] ?? ci.defaultRate ?? '';
-            q('#nt-convlbl').textContent = `Taux ${ci.convPair} (convertit ${ci.quote} → USD)`;
+            q('#nt-convlbl').textContent = `Taux ${ci.convPair} (convertit ${ci.quote} → USD)${ci.live ? ' · en direct' : ''}`;
           }
           row.style.display = '';
+          renderMktStat();
         } else { row.style.display = 'none'; convPairShown = null; }
+      }
+      // ligne d'état des données de marché en ligne (source + fraîcheur)
+      function renderMktStat(green) {
+        if (typeof ONLINE === 'undefined' || !ONLINE.snapshot()) { q('#nt-mktstat').style.display = 'none'; return; }
+        const sn = ONLINE.snapshot();
+        q('#nt-mktstat').style.display = '';
+        q('#nt-mktstat').innerHTML = `<span class="mkt-chip ${green ? 'live' : ''}"><span class="dot" style="background:currentColor"></span>Taux en direct : ${UI.esc(sn.source)} · ${ONLINE.ageLabel()}</span>`;
+      }
+      // affiche la ligne « prix de référence » pour les paires Forex uniquement
+      function syncPriceLine() {
+        const fx = /^[A-Z]{6}$/.test(normSym(q('#nt-symbol').value));
+        q('#nt-priceline').style.display = fx ? '' : 'none';
       }
       // taille convertie en lots selon l'unité choisie (lot(s) / unités)
       function lotsNow() {
@@ -3157,6 +3315,7 @@ const UI = (function () {
         el.querySelectorAll('.cur-lbl').forEach(x => x.textContent = cur());
         const size = sizeC();
         syncConvField(); // champ de taux visible/prérempli AVANT les calculs qui l'utilisent
+        syncPriceLine();
         const rawSize = Number(q('#nt-size').value) || 0;
         // conversion d'unités affichée en direct
         const sp0 = specNow().spec;
@@ -3214,6 +3373,37 @@ const UI = (function () {
         q(sel).addEventListener('change', preview);
       });
       q('#nt-convrate').addEventListener('input', () => { if (convPairShown) convCache[convPairShown] = Number(q('#nt-convrate').value) || null; });
+      // marché en ligne : taux en direct → champ de conversion + défauts CALC
+      q('#nt-convlive').onclick = async () => {
+        const b = q('#nt-convlive');
+        b.disabled = true;
+        const st = await ONLINE.fetchFx();
+        b.disabled = false;
+        if (!st) { UI.toast('Taux indisponible (hors ligne ?) — ordre de grandeur conservé.', 'a'); return; }
+        convPairShown = null; // force le re-préremplissage depuis le taux en direct
+        syncConvField();
+        preview();
+        renderMktStat(true);
+        UI.toast('Taux de change mis à jour (' + st.source + ').', 'g');
+      };
+      // prix de référence (≈ 24 h) pour préremplir l'entrée des paires Forex
+      q('#nt-refprice').onclick = async () => {
+        const sym = normSym(q('#nt-symbol').value);
+        let sn = ONLINE.snapshot();
+        if (!sn) { await ONLINE.fetchFx(); sn = ONLINE.snapshot(); if (!sn) { UI.toast('Prix indisponible (hors ligne ?).', 'a'); return; } }
+        const px = CALC.pairRate(sym, sn.rates);
+        if (!(px > 0)) { UI.toast('Prix indisponible pour ce symbole.', 'a'); return; }
+        q('#nt-entry').value = String(Math.round(px * 100000) / 100000);
+        q('#nt-refchip').className = 'mkt-chip live';
+        q('#nt-refchip').innerHTML = '<span class="dot" style="background:currentColor"></span>' + px.toFixed(5) + ' · ' + UI.esc(sn.source) + ' · ' + ONLINE.ageLabel();
+        preview();
+      };
+      // contexte graphique TradingView (chargé uniquement à la demande)
+      q('#nt-tvopen').onclick = () => {
+        const box = q('#nt-tvbox');
+        box.hidden = !box.hidden;
+        if (!box.hidden) ONLINE.mountChart(box, normSym(q('#nt-symbol').value));
+      };
       ['#nt-account', '#nt-size', '#nt-unit', '#nt-symbol', '#nt-market'].forEach(sel => q(sel).addEventListener('change', renderParts));
       q('#nt-strategy').addEventListener('change', renderChecklist);
       el.querySelectorAll('.dir-btn').forEach(b => b.onclick = () => {
@@ -4892,6 +5082,13 @@ const UI = (function () {
           </div>
         </div>
 
+        <div class="card"><div class="card-h"><div class="card-t">Marché en ligne</div><span class="mkt-chip" id="st-mktchip">—</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn" id="st-mktrefresh">${UI.icon('refresh')} Actualiser les taux de change</button>
+          </div>
+          <div class="mut" style="font-size:.8rem;margin-top:8px">Récupère les cours des devises vis-à-vis du dollar (exchangerate-api, repli BCE) : ils alimentent la valeur du point, le sizing et le prix de référence des paires non-USD (AUDJPY, EURGBP…). Mémorisés localement et utilisés jusqu'à la prochaine mise à jour. Le graphique TradingView des fiches trade se charge uniquement à la demande. Hors ligne, tout continue de fonctionner avec des ordres de grandeur connus.</div>
+        </div>
+
         <div class="card"><div class="card-h"><div class="card-t">Vérification des calculs financiers</div><div class="card-hint">mêmes tests que la suite Node officielle</div></div>
           <button class="btn primary" id="st-tests">${UI.icon('check')} Lancer les tests des calculs financiers</button>
           <div id="test-out" style="margin-top:12px"></div>
@@ -4948,6 +5145,23 @@ const UI = (function () {
           UI.toast('Journal créé et activé', 'g'); UI.route();
         };
         el.querySelector('#st-theme').onclick = () => { UI.toggleTheme(); UI.route(); };
+        // marché en ligne : état courant + actualisation manuelle
+        const mktChip = () => {
+          const chip = el.querySelector('#st-mktchip');
+          const sn = typeof ONLINE !== 'undefined' && ONLINE.snapshot();
+          if (!sn) { chip.className = 'mkt-chip'; chip.textContent = 'hors ligne — ordres de grandeur'; return; }
+          chip.className = 'mkt-chip live';
+          chip.innerHTML = '<span class="dot" style="background:currentColor"></span>' + UI.esc(sn.source) + ' · ' + ONLINE.ageLabel();
+        };
+        mktChip();
+        el.querySelector('#st-mktrefresh').onclick = async () => {
+          const b = el.querySelector('#st-mktrefresh');
+          b.disabled = true;
+          const st = await ONLINE.fetchFx();
+          b.disabled = false;
+          mktChip();
+          UI.toast(st ? 'Taux de change mis à jour (' + st.source + ').' : 'Taux indisponible (hors ligne ?) — ordres de grandeur conservés.', st ? 'g' : 'a');
+        };
         el.querySelector('#st-seed').onclick = async () => {
           UI.toast('Génération des données démo…');
           const r2 = await DB.seedDemo();
@@ -4983,6 +5197,117 @@ const UI = (function () {
     }]);
 })();
 
+</script>
+<script>
+/* =====================================================================
+   CARNET PRO — DONNÉES DE MARCHÉ EN LIGNE
+   Taux de change (devise → USD) et graphiques TradingView à la demande.
+   Tout dégrade proprement hors ligne : les outils du journal restent
+   100 % utilisables sans réseau (replis : ordres de grandeur connus).
+   ===================================================================== */
+const ONLINE = (function () {
+  'use strict';
+
+  const KEY = 'cp_market_v1';
+  // instantané : { rates: {JPY: 150.2, ...} (taux vis-à-vis de l'USD),
+  //                source: 'exchangerate-api' | 'BCE (frankfurter)',
+  //                fetchedAt: timestamp ms }
+  let snap = null;
+  try { snap = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { snap = null; }
+
+  // Paires de conversion utilisées par CALC (devise → USD)
+  const CONV_PAIRS = ['USDJPY', 'USDCHF', 'USDCAD', 'GBPUSD', 'AUDUSD', 'NZDUSD', 'EURUSD'];
+
+  function round4(v) { return Math.round(v * 10000) / 10000; }
+
+  // Injecte les taux dans CALC (prioritaires sur les ordres de grandeur).
+  function applyLive() {
+    if (!snap || !snap.rates) return false;
+    const out = {};
+    let n = 0;
+    CONV_PAIRS.forEach(p => {
+      const r = CALC.pairRate(p, snap.rates); // USDJPY = JPY/USD directement
+      if (r > 0) { out[p] = round4(r); n++; }
+    });
+    if (n) CALC.setLiveRates(out);
+    return n === CONV_PAIRS.length;
+  }
+  if (snap) { try { applyLive(); } catch (e) { /* CALC pas encore prêt : repli silencieux */ } }
+
+  function ageMs() { return snap ? Date.now() - snap.fetchedAt : Infinity; }
+  function ageLabel() {
+    if (!snap) return 'jamais synchronisé';
+    const h = ageMs() / 3600000;
+    if (h < 1) return 'il y a ' + Math.max(1, Math.round(ageMs() / 60000)) + ' min';
+    if (h < 24) return 'il y a ' + Math.round(h) + ' h';
+    return 'il y a ' + Math.round(h / 24) + ' j';
+  }
+
+  function fetchAbort(url) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 8000);
+    return fetch(url, { signal: ctl.signal }).then(r => r.json()).finally(() => clearTimeout(t));
+  }
+  function store(rates, source) {
+    snap = { rates, source, fetchedAt: Date.now() };
+    try { localStorage.setItem(KEY, JSON.stringify(snap)); } catch (e) { /* quota plein : session seule */ }
+    return { source, ok: applyLive() };
+  }
+
+  // Récupère les taux : 1) exchangerate-api (open.er-api.com, couverture large),
+  // 2) repli BCE (frankfurter.dev). null si les deux échouent (hors ligne).
+  async function fetchFx() {
+    try {
+      const r = await fetchAbort('https://open.er-api.com/v6/latest/USD');
+      if (r && r.result === 'success' && r.rates) return store(r.rates, 'exchangerate-api');
+    } catch (e) { /* hors ligne ou bloqué → repli */ }
+    try {
+      const r = await fetchAbort('https://api.frankfurter.dev/v1/latest?base=USD');
+      if (r && r.rates) return store(r.rates, 'BCE (frankfurter)');
+    } catch (e) { /* indisponible */ }
+    return null;
+  }
+
+  /* ---------- Graphique TradingView à la demande ---------- */
+  let tvPromise = null;
+  function loadTv() {
+    if (window.TradingView && TradingView.widget) return Promise.resolve();
+    if (tvPromise) return tvPromise;
+    tvPromise = new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://s3.tradingview.com/tv.js';
+      s.onload = res;
+      s.onerror = () => { tvPromise = null; rej(new Error('offline')); };
+      document.head.appendChild(s);
+      setTimeout(() => rej(new Error('timeout')), 10000);
+    });
+    return tvPromise;
+  }
+
+  // Monte le widget dans `box` (élément) pour le symbole du journal donné.
+  async function mountChart(box, symbol) {
+    const sym = CALC.tvSymbol(symbol);
+    if (!sym) { box.innerHTML = '<div class="tv-fallback">Graphique indisponible pour ce symbole.</div>'; return false; }
+    box.innerHTML = '<div class="tv-fallback"><span class="spinner"></span>Chargement du graphique « ' + sym + ' »…</div>';
+    try {
+      await loadTv();
+      const id = 'tvc_' + Math.random().toString(36).slice(2, 9);
+      box.innerHTML = '<div class="tradingview-widget-container" id="' + id + '"></div>';
+      const theme = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+      new TradingView.widget({
+        container_id: id, symbol: sym, interval: '60', theme, style: '1',
+        locale: 'fr', autosize: true, hide_side_toolbar: true,
+        allow_symbol_change: false, save_image: false, calendar: false, withdateranges: false
+      });
+      return true;
+    } catch (e) {
+      box.innerHTML = '<div class="tv-fallback">Graphique en ligne indisponible (hors ligne ?).<br>Tous les outils du journal restent utilisables.</div>';
+      return false;
+    }
+  }
+
+  return { fetchFx, snapshot: () => snap, ageMs, ageLabel, applyLive, mountChart };
+})();
 </script>
 <script>
 /* =====================================================================
