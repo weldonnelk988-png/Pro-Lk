@@ -1696,6 +1696,30 @@ body::before{content:"";position:fixed;inset:-30%;z-index:-1;pointer-events:none
     eq('convInfo AUDJPY après reset → défaut 150', CALC.convInfo('AUDJPY', 'Forex').defaultRate, 150);
     eq('convInfo AUDJPY après reset → non live', CALC.convInfo('AUDJPY', 'Forex').live, false);
 
+    /* ===== 29. Clôture avec partielles conservées (scénario fiche trade) ===== */
+    // scénario : 1.00 lot, partielle 0.40 lot à +200 $, clôture des 0.60 restants à −50 $
+    const tPart = {
+      currency: 'USD', status: 'closed', openedAt: '2026-01-02T09:00', closedAt: '2026-01-02T11:00',
+      initial: { entry: 1.1000, sl: 1.0950, tp: 1.1100, lotsCenti: 100, riskMinor: 500000 },
+      commissionsMinor: 700, swapMinor: 0, feesMinor: 0,
+      partials: [
+        { id: 'p1', datetime: '2026-01-02T10:00', price: 1.1050, lotsCenti: 40, pnlMinor: 200000 },
+        { id: 'p2', datetime: '2026-01-02T11:00', price: 1.0980, lotsCenti: 60, pnlMinor: -50000 }
+      ]
+    };
+    const mp = CALC.computeTradeMetrics(tPart);
+    eq('partielle + restants : lots clos 100', mp.closedCentiLots, 100);
+    eq('partielle + restants : 100 % clos', mp.closedPct, 100);
+    eq('partielle + restants : reste 0', mp.remainingCentiLots, 0);
+    eq('net = 200 − 50 − 0.70 commissions = 1493', mp.netPnlMinor, 149300);
+    eq('RR réel ≈ 0.3', mp.actualRR, 0.3);
+    ok('clôture dès que somme des jambes ≥ initial', CALC.sum(tPart.partials, x => x.lotsCenti) >= tPart.initial.lotsCenti, '');
+    // invariant de la fiche : les partielles AVANT clôture restent dans le total
+    const tHalf = Object.assign({}, tPart, { partials: [{ id: 'a', datetime: 'x', price: 1.1050, lotsCenti: 40, pnlMinor: 200000 }] });
+    const mh = CALC.computeTradeMetrics(tHalf);
+    eq('avant clôture : reste 0.60 lot', mh.remainingCentiLots, 60);
+    eq('avant clôture : net = 200 − 0.70', mh.netPnlMinor, 199300);
+
     log('');
     log('====== RÉSULTATS : ' + out.passed + ' réussis, ' + out.failed + ' échoués ======');
     return out;
@@ -2671,15 +2695,15 @@ const UI = (function () {
       </table></div>
     </div>
 
-    ${(t.partials || []).length ? `<div class="card" style="margin-bottom:10px"><div class="card-t" style="margin-bottom:10px">Partielles (${(t.partials).length})</div>
-      ${m.partialsR.map(p => `<div class="partial-line">
+    <div class="card" style="margin-bottom:10px"><div class="card-t" style="margin-bottom:10px">Partielles (${(t.partials || []).length})</div>
+      ${m.partialsR.length ? m.partialsR.map(p => `<div class="partial-line">
         <span class="mut">${UI.dt(p.datetime)}</span><span>${p.price ?? '—'}</span>
         <span>${(p.lotsCenti / 100).toFixed(2)} lot · <b>${p.pctOfInitial} %</b></span>
         <span class="grow"></span>
         <b class="${UI.cls(p.pnlMinor)}">${UI.signed(p.pnlMinor, c)}</b>
         <span class="chip ${p.pnlMinor >= 0 ? 'g' : 'r'}">${p.pnlR !== null ? CALC.round2(p.pnlR) + 'R' : ''}</span>
         <button class="btn sm ghost" data-delp="${p.id}" title="Supprimer">${UI.icon('trash')}</button>
-      </div>`).join('')}
+      </div>`).join('') : `<div class="empty" style="padding:14px">Aucune partielle enregistrée${m.remainingCentiLots > 0 ? ' — ajoutez la première ci-dessous, ou clôturez d\'un bloc plus bas' : ''}.</div>`}
       ${m.remainingCentiLots > 0 ? `
         <div class="hr"></div>
         <div class="form-row">
@@ -2691,11 +2715,11 @@ const UI = (function () {
           <div><label class="fl">P&L de la partielle (négatif si perte)</label><input type="number" step="any" class="inp" id="p-pnl" placeholder="ex : 120.50"></div>
           <div style="display:flex;align-items:flex-end"><button class="btn primary block" id="p-add">Ajouter la partielle</button></div>
         </div>` : ''}
-    </div>` : ''}
+    </div>
 
-    ${t.status === 'open' ? `<div class="note-box"><b>Clôturer le trade :</b> soit une (dernière) partielle ci-dessus avec tous les lots restants, soit un P&L final global ci-dessous.</div>
+    ${t.status === 'open' ? `<div class="note-box"><b>Clôturer le trade :</b> soit une (dernière) partielle ci-dessus avec tous les lots restants, soit le P&L des lots restants ci-dessous — les partielles déjà enregistrées sont alors conservées.</div>
       <div class="form-row" style="margin-bottom:10px">
-        <div><label class="fl">P&L net final (négatif si perte)</label><input type="number" step="any" class="inp" id="close-pnl" placeholder="ex : 120.50"></div>
+        <div><label class="fl">P&L des lots restants (négatif si perte)</label><input type="number" step="any" class="inp" id="close-pnl" placeholder="ex : 120.50"></div>
         <div><label class="fl">Heure de clôture</label><input type="datetime-local" class="inp" id="close-date" value="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)}"></div>
         <div style="display:flex;align-items:flex-end"><button class="btn success block" id="t-close">Clôturer le trade</button></div>
       </div>` :
@@ -2785,11 +2809,16 @@ const UI = (function () {
     });
     if (q('#t-close')) q('#t-close').onclick = async () => {
       const pnlVal = q('#close-pnl').value;
-      if (pnlVal === '' || isNaN(Number(pnlVal))) { UI.toast('Saisissez le P&L net final (négatif si perte).', 'a'); return; }
+      if (pnlVal === '' || isNaN(Number(pnlVal))) { UI.toast('Saisissez le P&L des lots restants (négatif si perte).', 'a'); return; }
       const pnl = CALC.toMinor(Number(pnlVal), c);
       const when = q('#close-date').value || new Date().toISOString().slice(0, 16);
-      await save({ status: 'closed', closedAt: when, partials: [{ id: DB.uuid(), datetime: when, price: t.currentTP || t.currentSL || t.initial.entry, lotsCenti: t.initial.lotsCenti, pnlMinor: pnl }] });
-      UI.toast('Trade clôturé', 'g'); closeRefresh();
+      // les partielles existantes sont conservées : le P&L saisi ne couvre
+      // que les lots RESTANTS (une jambe synthétique est ajoutée pour eux)
+      const rem = CALC.computeTradeMetrics(t).remainingCentiLots;
+      const legs = (t.partials || []).slice();
+      if (rem > 0) legs.push({ id: DB.uuid(), datetime: when, price: t.currentTP || t.currentSL || t.initial.entry, lotsCenti: rem, pnlMinor: pnl });
+      await save({ status: 'closed', closedAt: when, partials: legs });
+      UI.toast('Trade clôturé' + (legs.length > 1 ? ' — partielles conservées' : ''), 'g'); closeRefresh();
     };
     if (q('#t-reopen')) q('#t-reopen').onclick = async () => {
       if (!(await UI.confirmBox('Ré-ouvrir ce trade ?', 'Il repassera en statut « en cours » pour correction.', false, 'Ré-ouvrir'))) return;
